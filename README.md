@@ -1,5 +1,7 @@
 # Stackwell
 
+**[Play it in your browser](https://randybeaman1985.github.io/stackwell/)**
+
 ![Stackwell title screen](docs/screenshots/title.jpg)
 
 ![A tower on Lantern Night](docs/screenshots/lantern-night.jpg)
