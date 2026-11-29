@@ -1,0 +1,55 @@
+/* Stackwell design tokens. Warm miniature-diorama chrome: dark translucent glass, ochre accent. */
+:root {
+  /* surfaces */
+  --bg-glass: rgba(22, 26, 38, 0.84);
+  --bg-glass-strong: rgba(18, 21, 31, 0.94);
+  --bg-solid: #171b28;
+  --bg-raised: rgba(255, 255, 255, 0.06);
+  --bg-raised-hover: rgba(255, 255, 255, 0.11);
+  --bg-sunken: rgba(0, 0, 0, 0.28);
+  --line: rgba(255, 255, 255, 0.13);
+  --line-strong: rgba(255, 255, 255, 0.28);
+  /* text (all >= 4.5:1 on --bg-solid) */
+  --text: #f1f3f8;
+  --text-dim: #b4bccd;
+  --text-faint: #98a1b5;
+  /* accents */
+  --accent: #f2b84b;
+  --accent-strong: #ffd37a;
+  --accent-ink: #2b1f06;
+  --good: #52d2b2;
+  --warn: #f6b447;
+  --bad: #ff7d9f;
+  --info: #8fb4ff;
+  /* room family accents (art direction section 10) */
+  --fam-work: #7f9bb8;
+  --fam-live: #f0b04a;
+  --fam-stay: #b878bb;
+  --fam-eat: #ee6a58;
+  --fam-shop: #4fd1b0;
+  --fam-leisure: #86cf5c;
+  --fam-service: #8f9bb0;
+  --fam-transit: #a9b4cb;
+  /* mood palette, overwritten from MOOD_COLORS at runtime */
+  --mood-calm: #2fb8a6;
+  --mood-uneasy: #f2a93b;
+  --mood-fuming: #d9366f;
+  --mood-calm-ink: #04201c;
+  --mood-uneasy-ink: #2a1a00;
+  --mood-fuming-ink: #ffffff;
+  /* spacing, radii, type */
+  --s1: 0.25rem; --s2: 0.5rem; --s3: 0.75rem; --s4: 1rem; --s5: 1.5rem; --s6: 2rem;
+  --r-sm: 0.4rem; --r-md: 0.7rem; --r-lg: 1rem; --r-pill: 99rem;
+  --fs-xs: 0.75rem; --fs-sm: 0.8125rem; --fs-md: 0.9375rem; --fs-lg: 1.125rem; --fs-xl: 1.5rem; --fs-xxl: 2.25rem;
+  --font: ui-rounded, "SF Pro Rounded", "Nunito", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --font-num: "SF Mono", ui-monospace, "Cascadia Mono", Menlo, monospace;
+  --shadow: 0 0.5rem 1.6rem rgba(0, 0, 0, 0.42);
+  --shadow-sm: 0 0.15rem 0.5rem rgba(0, 0, 0, 0.35);
+  --focus: 0 0 0 0.125rem var(--bg-solid), 0 0 0 0.25rem var(--accent-strong);
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dur: 160ms;
+  --hud-h: 3.25rem;
+  --palette-w: 17.5rem;
+  --inspector-w: 20.5rem;
+  --status-h: 2.25rem;
+}

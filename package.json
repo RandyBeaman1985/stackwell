@@ -1,0 +1,30 @@
+{
+  "name": "stackwell",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Stackwell - an original tower-management sim",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build && node -e \"for (const f of ['_contact.png','_tower.png']) require('fs').rmSync('dist/art/'+f,{force:true})\"",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "e2e": "playwright test",
+    "art": "blender -b -P tools/art/build.py --",
+    "balance": "BALANCE=1 vitest run tests/sim/bot/balance.test.ts --silent=false",
+    "bench": "BENCH=1 vitest run tests/sim/bench.test.ts --silent=false"
+  },
+  "dependencies": {
+    "pixi.js": "^8.23.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.6",
+    "happy-dom": "^21.0.4",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1"
+  }
+}

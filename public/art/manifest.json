@@ -1,0 +1,2701 @@
+{
+ "version": 1,
+ "generator": "tools/art/build.py (Blender 5.3.0, Cycles)",
+ "pxPerTile": 64,
+ "pxPerFloor": 192,
+ "naming": {
+  "room": "rooms/{id}.{variant}.{state}.png",
+  "shaft": "lifts/shaft.{kind}.{mid|top|bottom}[.night].png",
+  "car": "lifts/car.{kind}.{open|closed}[.night].png",
+  "scenery": "scenery/{name}.png",
+  "person": "people/{role}.png",
+  "thumb": "thumbs/{id}.png"
+ },
+ "frame": {
+  "note": "Every room/shaft sprite has flat unlit cut-faces (poche) on its edges so neighbours tile seamlessly.",
+  "wallPx": 6,
+  "ceilingPx": 8,
+  "slabPx": 14,
+  "slabLipPx": 2,
+  "pocheColor": "#3d3431",
+  "lipColor": "#57493f"
+ },
+ "floorLinePx": {
+  "note": "Pixels above the sprite bottom where feet should go: front edge of the floor and back wall foot.",
+  "front": 14,
+  "back": 36
+ },
+ "windows": "Window panes are partially transparent: draw the sky/city backdrop behind the tower.",
+ "states": {
+  "day": "lights on, daylight",
+  "night": "interior lamps on, warm glow, dark ambient",
+  "vacant": "empty shell, lights off",
+  "dirty": "hotel rooms after checkout",
+  "closed": "cafe/diner/shop/grocer after hours"
+ },
+ "rooms": {
+  "concourse": {
+   "name": "Concourse",
+   "family": "service",
+   "tilesW": 4,
+   "tilesH": 1,
+   "variants": [
+    "a",
+    "entrance",
+    "sky"
+   ],
+   "states": [
+    "day",
+    "night"
+   ],
+   "underground": false,
+   "note": "Per-tile lobby. Sprites are 4 tiles wide and tile horizontally (no end walls). a = ground floor run, entrance = ground-floor street entrance piece (same edges as a), sky = sky-concourse run (floors 12/24/36/48).",
+   "tileable": "horizontal"
+  },
+  "stairs": {
+   "name": "Stairwell",
+   "family": "service",
+   "tilesW": 2,
+   "tilesH": 1,
+   "variants": [
+    "a"
+   ],
+   "states": [
+    "day",
+    "night"
+   ],
+   "underground": false,
+   "note": "One floor tall; the switchback flight climbs from floor f (bottom) to the slab of floor f+1 (top edge)."
+  },
+  "escalator": {
+   "name": "Escalator",
+   "family": "service",
+   "tilesW": 4,
+   "tilesH": 1,
+   "variants": [
+    "a"
+   ],
+   "states": [
+    "day",
+    "night"
+   ],
+   "underground": false,
+   "note": "One floor tall; rises left to right from floor f to the slab of floor f+1 (top edge). Mirror for down."
+  },
+  "office_s": {
+   "name": "Studio office",
+   "family": "work",
+   "tilesW": 6,
+   "tilesH": 1,
+   "variants": [
+    "a",
+    "b"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant"
+   ],
+   "underground": false
+  },
+  "office_l": {
+   "name": "Open-plan office",
+   "family": "work",
+   "tilesW": 12,
+   "tilesH": 1,
+   "variants": [
+    "a",
+    "b"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant"
+   ],
+   "underground": false
+  },
+  "apartment": {
+   "name": "Apartment",
+   "family": "live",
+   "tilesW": 8,
+   "tilesH": 1,
+   "variants": [
+    "a",
+    "b"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant"
+   ],
+   "underground": false
+  },
+  "penthouse": {
+   "name": "Penthouse",
+   "family": "live",
+   "tilesW": 14,
+   "tilesH": 1,
+   "variants": [
+    "a",
+    "b"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant"
+   ],
+   "underground": false
+  },
+  "hotel_room": {
+   "name": "Guest room",
+   "family": "stay",
+   "tilesW": 5,
+   "tilesH": 1,
+   "variants": [
+    "a",
+    "b"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant",
+    "dirty"
+   ],
+   "underground": false
+  },
+  "hotel_suite": {
+   "name": "Guest suite",
+   "family": "stay",
+   "tilesW": 9,
+   "tilesH": 1,
+   "variants": [
+    "a",
+    "b"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant",
+    "dirty"
+   ],
+   "underground": false
+  },
+  "housekeeping": {
+   "name": "Linen room",
+   "family": "stay",
+   "tilesW": 4,
+   "tilesH": 1,
+   "variants": [
+    "a"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant"
+   ],
+   "underground": false
+  },
+  "cafe": {
+   "name": "Cafe",
+   "family": "eat",
+   "tilesW": 6,
+   "tilesH": 1,
+   "variants": [
+    "a",
+    "b"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant",
+    "closed"
+   ],
+   "underground": false
+  },
+  "diner": {
+   "name": "Diner",
+   "family": "eat",
+   "tilesW": 10,
+   "tilesH": 1,
+   "variants": [
+    "a",
+    "b"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant",
+    "closed"
+   ],
+   "underground": false
+  },
+  "shop": {
+   "name": "Boutique",
+   "family": "shop",
+   "tilesW": 8,
+   "tilesH": 1,
+   "variants": [
+    "a",
+    "b"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant",
+    "closed"
+   ],
+   "underground": false
+  },
+  "grocer": {
+   "name": "Grocer",
+   "family": "shop",
+   "tilesW": 12,
+   "tilesH": 1,
+   "variants": [
+    "a",
+    "b"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant",
+    "closed"
+   ],
+   "underground": false
+  },
+  "gym": {
+   "name": "Gym",
+   "family": "leisure",
+   "tilesW": 12,
+   "tilesH": 1,
+   "variants": [
+    "a"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant"
+   ],
+   "underground": false
+  },
+  "garden": {
+   "name": "Sky garden",
+   "family": "leisure",
+   "tilesW": 10,
+   "tilesH": 1,
+   "variants": [
+    "a"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant"
+   ],
+   "underground": false
+  },
+  "hall": {
+   "name": "Concert hall",
+   "family": "leisure",
+   "tilesW": 24,
+   "tilesH": 2,
+   "variants": [
+    "a"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant"
+   ],
+   "underground": false
+  },
+  "security": {
+   "name": "Security desk",
+   "family": "service",
+   "tilesW": 5,
+   "tilesH": 1,
+   "variants": [
+    "a"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant"
+   ],
+   "underground": false
+  },
+  "clinic": {
+   "name": "Clinic",
+   "family": "service",
+   "tilesW": 8,
+   "tilesH": 1,
+   "variants": [
+    "a"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant"
+   ],
+   "underground": false
+  },
+  "plant": {
+   "name": "Plant room",
+   "family": "service",
+   "tilesW": 8,
+   "tilesH": 1,
+   "variants": [
+    "a"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant"
+   ],
+   "underground": false
+  },
+  "waste": {
+   "name": "Recycling room",
+   "family": "service",
+   "tilesW": 8,
+   "tilesH": 1,
+   "variants": [
+    "a"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant"
+   ],
+   "underground": true
+  },
+  "ramp": {
+   "name": "Car ramp",
+   "family": "service",
+   "tilesW": 8,
+   "tilesH": 1,
+   "variants": [
+    "a"
+   ],
+   "states": [
+    "day",
+    "night"
+   ],
+   "underground": true
+  },
+  "parking": {
+   "name": "Parking bay",
+   "family": "service",
+   "tilesW": 4,
+   "tilesH": 1,
+   "variants": [
+    "a",
+    "b"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant"
+   ],
+   "underground": true,
+   "note": "vacant = empty bay."
+  },
+  "tram": {
+   "name": "Tram stop",
+   "family": "service",
+   "tilesW": 24,
+   "tilesH": 1,
+   "variants": [
+    "a"
+   ],
+   "states": [
+    "day",
+    "night"
+   ],
+   "underground": true
+  },
+  "beacon": {
+   "name": "The Beacon",
+   "family": "leisure",
+   "tilesW": 20,
+   "tilesH": 2,
+   "variants": [
+    "a"
+   ],
+   "states": [
+    "day",
+    "night",
+    "vacant"
+   ],
+   "underground": false,
+   "note": "Lantern is unlit in vacant (before the final charter); glows in day, blazes at night."
+  }
+ },
+ "files": [
+  {
+   "path": "rooms/concourse.a.day.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "concourse",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/concourse.a.night.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "concourse",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/concourse.entrance.day.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "concourse",
+   "variant": "entrance",
+   "state": "day",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/concourse.entrance.night.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "concourse",
+   "variant": "entrance",
+   "state": "night",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/concourse.sky.day.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "concourse",
+   "variant": "sky",
+   "state": "day",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/concourse.sky.night.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "concourse",
+   "variant": "sky",
+   "state": "night",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/stairs.a.day.png",
+   "width": 128,
+   "height": 192,
+   "kind": "room",
+   "id": "stairs",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 2,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/stairs.a.night.png",
+   "width": 128,
+   "height": 192,
+   "kind": "room",
+   "id": "stairs",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 2,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/escalator.a.day.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "escalator",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/escalator.a.night.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "escalator",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/office_s.a.day.png",
+   "width": 384,
+   "height": 192,
+   "kind": "room",
+   "id": "office_s",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 6,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/office_s.a.night.png",
+   "width": 384,
+   "height": 192,
+   "kind": "room",
+   "id": "office_s",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 6,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/office_s.a.vacant.png",
+   "width": 384,
+   "height": 192,
+   "kind": "room",
+   "id": "office_s",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 6,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/office_s.b.day.png",
+   "width": 384,
+   "height": 192,
+   "kind": "room",
+   "id": "office_s",
+   "variant": "b",
+   "state": "day",
+   "tilesW": 6,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/office_s.b.night.png",
+   "width": 384,
+   "height": 192,
+   "kind": "room",
+   "id": "office_s",
+   "variant": "b",
+   "state": "night",
+   "tilesW": 6,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/office_s.b.vacant.png",
+   "width": 384,
+   "height": 192,
+   "kind": "room",
+   "id": "office_s",
+   "variant": "b",
+   "state": "vacant",
+   "tilesW": 6,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/office_l.a.day.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "office_l",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/office_l.a.night.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "office_l",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/office_l.a.vacant.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "office_l",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/office_l.b.day.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "office_l",
+   "variant": "b",
+   "state": "day",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/office_l.b.night.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "office_l",
+   "variant": "b",
+   "state": "night",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/office_l.b.vacant.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "office_l",
+   "variant": "b",
+   "state": "vacant",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/apartment.a.day.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "apartment",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/apartment.a.night.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "apartment",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/apartment.a.vacant.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "apartment",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/apartment.b.day.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "apartment",
+   "variant": "b",
+   "state": "day",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/apartment.b.night.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "apartment",
+   "variant": "b",
+   "state": "night",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/apartment.b.vacant.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "apartment",
+   "variant": "b",
+   "state": "vacant",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/penthouse.a.day.png",
+   "width": 896,
+   "height": 192,
+   "kind": "room",
+   "id": "penthouse",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 14,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/penthouse.a.night.png",
+   "width": 896,
+   "height": 192,
+   "kind": "room",
+   "id": "penthouse",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 14,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/penthouse.a.vacant.png",
+   "width": 896,
+   "height": 192,
+   "kind": "room",
+   "id": "penthouse",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 14,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/penthouse.b.day.png",
+   "width": 896,
+   "height": 192,
+   "kind": "room",
+   "id": "penthouse",
+   "variant": "b",
+   "state": "day",
+   "tilesW": 14,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/penthouse.b.night.png",
+   "width": 896,
+   "height": 192,
+   "kind": "room",
+   "id": "penthouse",
+   "variant": "b",
+   "state": "night",
+   "tilesW": 14,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/penthouse.b.vacant.png",
+   "width": 896,
+   "height": 192,
+   "kind": "room",
+   "id": "penthouse",
+   "variant": "b",
+   "state": "vacant",
+   "tilesW": 14,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hotel_room.a.day.png",
+   "width": 320,
+   "height": 192,
+   "kind": "room",
+   "id": "hotel_room",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 5,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hotel_room.a.night.png",
+   "width": 320,
+   "height": 192,
+   "kind": "room",
+   "id": "hotel_room",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 5,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hotel_room.a.vacant.png",
+   "width": 320,
+   "height": 192,
+   "kind": "room",
+   "id": "hotel_room",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 5,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hotel_room.a.dirty.png",
+   "width": 320,
+   "height": 192,
+   "kind": "room",
+   "id": "hotel_room",
+   "variant": "a",
+   "state": "dirty",
+   "tilesW": 5,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hotel_room.b.day.png",
+   "width": 320,
+   "height": 192,
+   "kind": "room",
+   "id": "hotel_room",
+   "variant": "b",
+   "state": "day",
+   "tilesW": 5,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hotel_room.b.night.png",
+   "width": 320,
+   "height": 192,
+   "kind": "room",
+   "id": "hotel_room",
+   "variant": "b",
+   "state": "night",
+   "tilesW": 5,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hotel_room.b.vacant.png",
+   "width": 320,
+   "height": 192,
+   "kind": "room",
+   "id": "hotel_room",
+   "variant": "b",
+   "state": "vacant",
+   "tilesW": 5,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hotel_room.b.dirty.png",
+   "width": 320,
+   "height": 192,
+   "kind": "room",
+   "id": "hotel_room",
+   "variant": "b",
+   "state": "dirty",
+   "tilesW": 5,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hotel_suite.a.day.png",
+   "width": 576,
+   "height": 192,
+   "kind": "room",
+   "id": "hotel_suite",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 9,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hotel_suite.a.night.png",
+   "width": 576,
+   "height": 192,
+   "kind": "room",
+   "id": "hotel_suite",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 9,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hotel_suite.a.vacant.png",
+   "width": 576,
+   "height": 192,
+   "kind": "room",
+   "id": "hotel_suite",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 9,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hotel_suite.a.dirty.png",
+   "width": 576,
+   "height": 192,
+   "kind": "room",
+   "id": "hotel_suite",
+   "variant": "a",
+   "state": "dirty",
+   "tilesW": 9,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hotel_suite.b.day.png",
+   "width": 576,
+   "height": 192,
+   "kind": "room",
+   "id": "hotel_suite",
+   "variant": "b",
+   "state": "day",
+   "tilesW": 9,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hotel_suite.b.night.png",
+   "width": 576,
+   "height": 192,
+   "kind": "room",
+   "id": "hotel_suite",
+   "variant": "b",
+   "state": "night",
+   "tilesW": 9,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hotel_suite.b.vacant.png",
+   "width": 576,
+   "height": 192,
+   "kind": "room",
+   "id": "hotel_suite",
+   "variant": "b",
+   "state": "vacant",
+   "tilesW": 9,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hotel_suite.b.dirty.png",
+   "width": 576,
+   "height": 192,
+   "kind": "room",
+   "id": "hotel_suite",
+   "variant": "b",
+   "state": "dirty",
+   "tilesW": 9,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/housekeeping.a.day.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "housekeeping",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/housekeeping.a.night.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "housekeeping",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/housekeeping.a.vacant.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "housekeeping",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/cafe.a.day.png",
+   "width": 384,
+   "height": 192,
+   "kind": "room",
+   "id": "cafe",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 6,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/cafe.a.night.png",
+   "width": 384,
+   "height": 192,
+   "kind": "room",
+   "id": "cafe",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 6,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/cafe.a.vacant.png",
+   "width": 384,
+   "height": 192,
+   "kind": "room",
+   "id": "cafe",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 6,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/cafe.a.closed.png",
+   "width": 384,
+   "height": 192,
+   "kind": "room",
+   "id": "cafe",
+   "variant": "a",
+   "state": "closed",
+   "tilesW": 6,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/cafe.b.day.png",
+   "width": 384,
+   "height": 192,
+   "kind": "room",
+   "id": "cafe",
+   "variant": "b",
+   "state": "day",
+   "tilesW": 6,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/cafe.b.night.png",
+   "width": 384,
+   "height": 192,
+   "kind": "room",
+   "id": "cafe",
+   "variant": "b",
+   "state": "night",
+   "tilesW": 6,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/cafe.b.vacant.png",
+   "width": 384,
+   "height": 192,
+   "kind": "room",
+   "id": "cafe",
+   "variant": "b",
+   "state": "vacant",
+   "tilesW": 6,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/cafe.b.closed.png",
+   "width": 384,
+   "height": 192,
+   "kind": "room",
+   "id": "cafe",
+   "variant": "b",
+   "state": "closed",
+   "tilesW": 6,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/diner.a.day.png",
+   "width": 640,
+   "height": 192,
+   "kind": "room",
+   "id": "diner",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 10,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/diner.a.night.png",
+   "width": 640,
+   "height": 192,
+   "kind": "room",
+   "id": "diner",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 10,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/diner.a.vacant.png",
+   "width": 640,
+   "height": 192,
+   "kind": "room",
+   "id": "diner",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 10,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/diner.a.closed.png",
+   "width": 640,
+   "height": 192,
+   "kind": "room",
+   "id": "diner",
+   "variant": "a",
+   "state": "closed",
+   "tilesW": 10,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/diner.b.day.png",
+   "width": 640,
+   "height": 192,
+   "kind": "room",
+   "id": "diner",
+   "variant": "b",
+   "state": "day",
+   "tilesW": 10,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/diner.b.night.png",
+   "width": 640,
+   "height": 192,
+   "kind": "room",
+   "id": "diner",
+   "variant": "b",
+   "state": "night",
+   "tilesW": 10,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/diner.b.vacant.png",
+   "width": 640,
+   "height": 192,
+   "kind": "room",
+   "id": "diner",
+   "variant": "b",
+   "state": "vacant",
+   "tilesW": 10,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/diner.b.closed.png",
+   "width": 640,
+   "height": 192,
+   "kind": "room",
+   "id": "diner",
+   "variant": "b",
+   "state": "closed",
+   "tilesW": 10,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/shop.a.day.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "shop",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/shop.a.night.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "shop",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/shop.a.vacant.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "shop",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/shop.a.closed.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "shop",
+   "variant": "a",
+   "state": "closed",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/shop.b.day.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "shop",
+   "variant": "b",
+   "state": "day",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/shop.b.night.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "shop",
+   "variant": "b",
+   "state": "night",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/shop.b.vacant.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "shop",
+   "variant": "b",
+   "state": "vacant",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/shop.b.closed.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "shop",
+   "variant": "b",
+   "state": "closed",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/grocer.a.day.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "grocer",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/grocer.a.night.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "grocer",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/grocer.a.vacant.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "grocer",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/grocer.a.closed.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "grocer",
+   "variant": "a",
+   "state": "closed",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/grocer.b.day.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "grocer",
+   "variant": "b",
+   "state": "day",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/grocer.b.night.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "grocer",
+   "variant": "b",
+   "state": "night",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/grocer.b.vacant.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "grocer",
+   "variant": "b",
+   "state": "vacant",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/grocer.b.closed.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "grocer",
+   "variant": "b",
+   "state": "closed",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/gym.a.day.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "gym",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/gym.a.night.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "gym",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/gym.a.vacant.png",
+   "width": 768,
+   "height": 192,
+   "kind": "room",
+   "id": "gym",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 12,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/garden.a.day.png",
+   "width": 640,
+   "height": 192,
+   "kind": "room",
+   "id": "garden",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 10,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/garden.a.night.png",
+   "width": 640,
+   "height": 192,
+   "kind": "room",
+   "id": "garden",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 10,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/garden.a.vacant.png",
+   "width": 640,
+   "height": 192,
+   "kind": "room",
+   "id": "garden",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 10,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/hall.a.day.png",
+   "width": 1536,
+   "height": 384,
+   "kind": "room",
+   "id": "hall",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 24,
+   "tilesH": 2
+  },
+  {
+   "path": "rooms/hall.a.night.png",
+   "width": 1536,
+   "height": 384,
+   "kind": "room",
+   "id": "hall",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 24,
+   "tilesH": 2
+  },
+  {
+   "path": "rooms/hall.a.vacant.png",
+   "width": 1536,
+   "height": 384,
+   "kind": "room",
+   "id": "hall",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 24,
+   "tilesH": 2
+  },
+  {
+   "path": "rooms/security.a.day.png",
+   "width": 320,
+   "height": 192,
+   "kind": "room",
+   "id": "security",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 5,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/security.a.night.png",
+   "width": 320,
+   "height": 192,
+   "kind": "room",
+   "id": "security",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 5,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/security.a.vacant.png",
+   "width": 320,
+   "height": 192,
+   "kind": "room",
+   "id": "security",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 5,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/clinic.a.day.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "clinic",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/clinic.a.night.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "clinic",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/clinic.a.vacant.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "clinic",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/plant.a.day.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "plant",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/plant.a.night.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "plant",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/plant.a.vacant.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "plant",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/waste.a.day.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "waste",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/waste.a.night.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "waste",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/waste.a.vacant.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "waste",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/ramp.a.day.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "ramp",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/ramp.a.night.png",
+   "width": 512,
+   "height": 192,
+   "kind": "room",
+   "id": "ramp",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 8,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/parking.a.day.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "parking",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/parking.a.night.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "parking",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/parking.a.vacant.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "parking",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/parking.b.day.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "parking",
+   "variant": "b",
+   "state": "day",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/parking.b.night.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "parking",
+   "variant": "b",
+   "state": "night",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/parking.b.vacant.png",
+   "width": 256,
+   "height": 192,
+   "kind": "room",
+   "id": "parking",
+   "variant": "b",
+   "state": "vacant",
+   "tilesW": 4,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/tram.a.day.png",
+   "width": 1536,
+   "height": 192,
+   "kind": "room",
+   "id": "tram",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 24,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/tram.a.night.png",
+   "width": 1536,
+   "height": 192,
+   "kind": "room",
+   "id": "tram",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 24,
+   "tilesH": 1
+  },
+  {
+   "path": "rooms/beacon.a.day.png",
+   "width": 1280,
+   "height": 384,
+   "kind": "room",
+   "id": "beacon",
+   "variant": "a",
+   "state": "day",
+   "tilesW": 20,
+   "tilesH": 2
+  },
+  {
+   "path": "rooms/beacon.a.night.png",
+   "width": 1280,
+   "height": 384,
+   "kind": "room",
+   "id": "beacon",
+   "variant": "a",
+   "state": "night",
+   "tilesW": 20,
+   "tilesH": 2
+  },
+  {
+   "path": "rooms/beacon.a.vacant.png",
+   "width": 1280,
+   "height": 384,
+   "kind": "room",
+   "id": "beacon",
+   "variant": "a",
+   "state": "vacant",
+   "tilesW": 20,
+   "tilesH": 2
+  },
+  {
+   "path": "lifts/shaft.local.mid.png",
+   "width": 128,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_local",
+   "lift": "local",
+   "piece": "mid",
+   "state": "day",
+   "tilesW": 2,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/shaft.local.top.png",
+   "width": 128,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_local",
+   "lift": "local",
+   "piece": "top",
+   "state": "day",
+   "tilesW": 2,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/shaft.local.bottom.png",
+   "width": 128,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_local",
+   "lift": "local",
+   "piece": "bottom",
+   "state": "day",
+   "tilesW": 2,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/car.local.open.png",
+   "width": 128,
+   "height": 192,
+   "kind": "car",
+   "id": "lift_local",
+   "lift": "local",
+   "door": "open",
+   "state": "open",
+   "tilesW": 2,
+   "tilesH": 1,
+   "anchor": "same origin as one shaft cell (bottom-left), car body inset inside it"
+  },
+  {
+   "path": "lifts/car.local.closed.png",
+   "width": 128,
+   "height": 192,
+   "kind": "car",
+   "id": "lift_local",
+   "lift": "local",
+   "door": "closed",
+   "state": "closed",
+   "tilesW": 2,
+   "tilesH": 1,
+   "anchor": "same origin as one shaft cell (bottom-left), car body inset inside it"
+  },
+  {
+   "path": "lifts/shaft.local.mid.night.png",
+   "width": 128,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_local",
+   "lift": "local",
+   "piece": "mid",
+   "state": "night",
+   "tilesW": 2,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/shaft.local.top.night.png",
+   "width": 128,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_local",
+   "lift": "local",
+   "piece": "top",
+   "state": "night",
+   "tilesW": 2,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/shaft.local.bottom.night.png",
+   "width": 128,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_local",
+   "lift": "local",
+   "piece": "bottom",
+   "state": "night",
+   "tilesW": 2,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/car.local.open.night.png",
+   "width": 128,
+   "height": 192,
+   "kind": "car",
+   "id": "lift_local",
+   "lift": "local",
+   "door": "open",
+   "state": "night",
+   "tilesW": 2,
+   "tilesH": 1,
+   "anchor": "same origin as one shaft cell (bottom-left), car body inset inside it"
+  },
+  {
+   "path": "lifts/car.local.closed.night.png",
+   "width": 128,
+   "height": 192,
+   "kind": "car",
+   "id": "lift_local",
+   "lift": "local",
+   "door": "closed",
+   "state": "night",
+   "tilesW": 2,
+   "tilesH": 1,
+   "anchor": "same origin as one shaft cell (bottom-left), car body inset inside it"
+  },
+  {
+   "path": "thumbs/lift_local.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "lift_local",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "lifts/shaft.express.mid.png",
+   "width": 192,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_express",
+   "lift": "express",
+   "piece": "mid",
+   "state": "day",
+   "tilesW": 3,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/shaft.express.top.png",
+   "width": 192,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_express",
+   "lift": "express",
+   "piece": "top",
+   "state": "day",
+   "tilesW": 3,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/shaft.express.bottom.png",
+   "width": 192,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_express",
+   "lift": "express",
+   "piece": "bottom",
+   "state": "day",
+   "tilesW": 3,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/car.express.open.png",
+   "width": 192,
+   "height": 192,
+   "kind": "car",
+   "id": "lift_express",
+   "lift": "express",
+   "door": "open",
+   "state": "open",
+   "tilesW": 3,
+   "tilesH": 1,
+   "anchor": "same origin as one shaft cell (bottom-left), car body inset inside it"
+  },
+  {
+   "path": "lifts/car.express.closed.png",
+   "width": 192,
+   "height": 192,
+   "kind": "car",
+   "id": "lift_express",
+   "lift": "express",
+   "door": "closed",
+   "state": "closed",
+   "tilesW": 3,
+   "tilesH": 1,
+   "anchor": "same origin as one shaft cell (bottom-left), car body inset inside it"
+  },
+  {
+   "path": "lifts/shaft.express.mid.night.png",
+   "width": 192,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_express",
+   "lift": "express",
+   "piece": "mid",
+   "state": "night",
+   "tilesW": 3,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/shaft.express.top.night.png",
+   "width": 192,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_express",
+   "lift": "express",
+   "piece": "top",
+   "state": "night",
+   "tilesW": 3,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/shaft.express.bottom.night.png",
+   "width": 192,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_express",
+   "lift": "express",
+   "piece": "bottom",
+   "state": "night",
+   "tilesW": 3,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/car.express.open.night.png",
+   "width": 192,
+   "height": 192,
+   "kind": "car",
+   "id": "lift_express",
+   "lift": "express",
+   "door": "open",
+   "state": "night",
+   "tilesW": 3,
+   "tilesH": 1,
+   "anchor": "same origin as one shaft cell (bottom-left), car body inset inside it"
+  },
+  {
+   "path": "lifts/car.express.closed.night.png",
+   "width": 192,
+   "height": 192,
+   "kind": "car",
+   "id": "lift_express",
+   "lift": "express",
+   "door": "closed",
+   "state": "night",
+   "tilesW": 3,
+   "tilesH": 1,
+   "anchor": "same origin as one shaft cell (bottom-left), car body inset inside it"
+  },
+  {
+   "path": "thumbs/lift_express.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "lift_express",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "lifts/shaft.service.mid.png",
+   "width": 128,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_service",
+   "lift": "service",
+   "piece": "mid",
+   "state": "day",
+   "tilesW": 2,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/shaft.service.top.png",
+   "width": 128,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_service",
+   "lift": "service",
+   "piece": "top",
+   "state": "day",
+   "tilesW": 2,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/shaft.service.bottom.png",
+   "width": 128,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_service",
+   "lift": "service",
+   "piece": "bottom",
+   "state": "day",
+   "tilesW": 2,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/car.service.open.png",
+   "width": 128,
+   "height": 192,
+   "kind": "car",
+   "id": "lift_service",
+   "lift": "service",
+   "door": "open",
+   "state": "open",
+   "tilesW": 2,
+   "tilesH": 1,
+   "anchor": "same origin as one shaft cell (bottom-left), car body inset inside it"
+  },
+  {
+   "path": "lifts/car.service.closed.png",
+   "width": 128,
+   "height": 192,
+   "kind": "car",
+   "id": "lift_service",
+   "lift": "service",
+   "door": "closed",
+   "state": "closed",
+   "tilesW": 2,
+   "tilesH": 1,
+   "anchor": "same origin as one shaft cell (bottom-left), car body inset inside it"
+  },
+  {
+   "path": "lifts/shaft.service.mid.night.png",
+   "width": 128,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_service",
+   "lift": "service",
+   "piece": "mid",
+   "state": "night",
+   "tilesW": 2,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/shaft.service.top.night.png",
+   "width": 128,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_service",
+   "lift": "service",
+   "piece": "top",
+   "state": "night",
+   "tilesW": 2,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/shaft.service.bottom.night.png",
+   "width": 128,
+   "height": 192,
+   "kind": "shaft",
+   "id": "lift_service",
+   "lift": "service",
+   "piece": "bottom",
+   "state": "night",
+   "tilesW": 2,
+   "tilesH": 1,
+   "tileable": "vertical"
+  },
+  {
+   "path": "lifts/car.service.open.night.png",
+   "width": 128,
+   "height": 192,
+   "kind": "car",
+   "id": "lift_service",
+   "lift": "service",
+   "door": "open",
+   "state": "night",
+   "tilesW": 2,
+   "tilesH": 1,
+   "anchor": "same origin as one shaft cell (bottom-left), car body inset inside it"
+  },
+  {
+   "path": "lifts/car.service.closed.night.png",
+   "width": 128,
+   "height": 192,
+   "kind": "car",
+   "id": "lift_service",
+   "lift": "service",
+   "door": "closed",
+   "state": "night",
+   "tilesW": 2,
+   "tilesH": 1,
+   "anchor": "same origin as one shaft cell (bottom-left), car body inset inside it"
+  },
+  {
+   "path": "thumbs/lift_service.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "lift_service",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "people/worker.png",
+   "width": 320,
+   "height": 56,
+   "kind": "person",
+   "role": "worker",
+   "frameWidth": 32,
+   "frameHeight": 56,
+   "frames": 10,
+   "facing": "right",
+   "animations": {
+    "walk": {
+     "start": 0,
+     "count": 8,
+     "fps": 10
+    },
+    "idle": {
+     "start": 8,
+     "count": 2,
+     "fps": 2
+    }
+   },
+   "tint": "light-grey clothing pixels (#c8c8c8 shirt, #b2b2b2 legs) are meant to be multiplied by a tint"
+  },
+  {
+   "path": "people/resident.png",
+   "width": 320,
+   "height": 56,
+   "kind": "person",
+   "role": "resident",
+   "frameWidth": 32,
+   "frameHeight": 56,
+   "frames": 10,
+   "facing": "right",
+   "animations": {
+    "walk": {
+     "start": 0,
+     "count": 8,
+     "fps": 10
+    },
+    "idle": {
+     "start": 8,
+     "count": 2,
+     "fps": 2
+    }
+   },
+   "tint": "light-grey clothing pixels (#c8c8c8 shirt, #b2b2b2 legs) are meant to be multiplied by a tint"
+  },
+  {
+   "path": "people/guest.png",
+   "width": 320,
+   "height": 56,
+   "kind": "person",
+   "role": "guest",
+   "frameWidth": 32,
+   "frameHeight": 56,
+   "frames": 10,
+   "facing": "right",
+   "animations": {
+    "walk": {
+     "start": 0,
+     "count": 8,
+     "fps": 10
+    },
+    "idle": {
+     "start": 8,
+     "count": 2,
+     "fps": 2
+    }
+   },
+   "tint": "light-grey clothing pixels (#c8c8c8 shirt, #b2b2b2 legs) are meant to be multiplied by a tint"
+  },
+  {
+   "path": "people/visitor.png",
+   "width": 320,
+   "height": 56,
+   "kind": "person",
+   "role": "visitor",
+   "frameWidth": 32,
+   "frameHeight": 56,
+   "frames": 10,
+   "facing": "right",
+   "animations": {
+    "walk": {
+     "start": 0,
+     "count": 8,
+     "fps": 10
+    },
+    "idle": {
+     "start": 8,
+     "count": 2,
+     "fps": 2
+    }
+   },
+   "tint": "light-grey clothing pixels (#c8c8c8 shirt, #b2b2b2 legs) are meant to be multiplied by a tint"
+  },
+  {
+   "path": "people/cleaner.png",
+   "width": 320,
+   "height": 56,
+   "kind": "person",
+   "role": "cleaner",
+   "frameWidth": 32,
+   "frameHeight": 56,
+   "frames": 10,
+   "facing": "right",
+   "animations": {
+    "walk": {
+     "start": 0,
+     "count": 8,
+     "fps": 10
+    },
+    "idle": {
+     "start": 8,
+     "count": 2,
+     "fps": 2
+    }
+   },
+   "tint": "light-grey clothing pixels (#c8c8c8 shirt, #b2b2b2 legs) are meant to be multiplied by a tint"
+  },
+  {
+   "path": "people/guard.png",
+   "width": 320,
+   "height": 56,
+   "kind": "person",
+   "role": "guard",
+   "frameWidth": 32,
+   "frameHeight": 56,
+   "frames": 10,
+   "facing": "right",
+   "animations": {
+    "walk": {
+     "start": 0,
+     "count": 8,
+     "fps": 10
+    },
+    "idle": {
+     "start": 8,
+     "count": 2,
+     "fps": 2
+    }
+   },
+   "tint": "light-grey clothing pixels (#c8c8c8 shirt, #b2b2b2 legs) are meant to be multiplied by a tint"
+  },
+  {
+   "path": "people/porter.png",
+   "width": 320,
+   "height": 56,
+   "kind": "person",
+   "role": "porter",
+   "frameWidth": 32,
+   "frameHeight": 56,
+   "frames": 10,
+   "facing": "right",
+   "animations": {
+    "walk": {
+     "start": 0,
+     "count": 8,
+     "fps": 10
+    },
+    "idle": {
+     "start": 8,
+     "count": 2,
+     "fps": 2
+    }
+   },
+   "tint": "light-grey clothing pixels (#c8c8c8 shirt, #b2b2b2 legs) are meant to be multiplied by a tint"
+  },
+  {
+   "path": "thumbs/concourse.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "concourse",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/stairs.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "stairs",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/escalator.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "escalator",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/office_s.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "office_s",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/office_l.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "office_l",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/apartment.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "apartment",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/penthouse.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "penthouse",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/hotel_room.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "hotel_room",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/hotel_suite.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "hotel_suite",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/housekeeping.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "housekeeping",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/cafe.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "cafe",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/diner.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "diner",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/shop.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "shop",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/grocer.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "grocer",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/gym.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "gym",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/garden.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "garden",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/hall.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "hall",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/security.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "security",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/clinic.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "clinic",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/plant.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "plant",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/waste.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "waste",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/ramp.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "ramp",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/parking.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "parking",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/tram.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "tram",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "thumbs/beacon.png",
+   "width": 96,
+   "height": 96,
+   "kind": "thumb",
+   "id": "beacon",
+   "variant": "a",
+   "state": "day"
+  },
+  {
+   "path": "scenery/sidewalk.png",
+   "width": 256,
+   "height": 64,
+   "kind": "scenery",
+   "id": "sidewalk",
+   "state": "day",
+   "tilesW": 4.0,
+   "tilesH": 1.0,
+   "anchor": "bottom-left; stands on the bottom edge",
+   "note": "Pavement strip, 4 tiles x 64 px; tiles horizontally. Paving surface on top, kerb stones, slab face below. Feet stand on the paving band: walkLinePx above the bottom edge.",
+   "tileable": "horizontal",
+   "walkLinePx": 44
+  },
+  {
+   "path": "scenery/soil.png",
+   "width": 256,
+   "height": 192,
+   "kind": "scenery",
+   "id": "soil",
+   "state": "day",
+   "tilesW": 4.0,
+   "tilesH": 3.0,
+   "anchor": "bottom-left; stands on the bottom edge",
+   "note": "Earth cross-section for the area beside basements, 4 tiles x 1 floor; tiles both ways. Layered strata, water main, clay drain, cable duct, rocks and roots.",
+   "tileable": "both"
+  },
+  {
+   "path": "scenery/streetlamp.png",
+   "width": 64,
+   "height": 192,
+   "kind": "scenery",
+   "id": "streetlamp",
+   "state": "day",
+   "tilesW": 1.0,
+   "tilesH": 3.0,
+   "anchor": "bottom-left; stands on the bottom edge",
+   "note": "Cast-iron street lamp with a flower basket; lamp head is unlit (the renderer adds the night glow at the head, roughly 0.62 tile right of the pole and 2.7 tiles up)."
+  },
+  {
+   "path": "scenery/tree.a.png",
+   "width": 128,
+   "height": 208,
+   "kind": "scenery",
+   "id": "tree.a",
+   "state": "day",
+   "tilesW": 2.0,
+   "tilesH": 3.25,
+   "anchor": "bottom-left; stands on the bottom edge",
+   "note": "Broadleaf street tree in a tree grate."
+  },
+  {
+   "path": "scenery/tree.b.png",
+   "width": 96,
+   "height": 224,
+   "kind": "scenery",
+   "id": "tree.b",
+   "state": "day",
+   "tilesW": 1.5,
+   "tilesH": 3.5,
+   "anchor": "bottom-left; stands on the bottom edge",
+   "note": "Slim conifer."
+  },
+  {
+   "path": "scenery/bench.png",
+   "width": 96,
+   "height": 44,
+   "kind": "scenery",
+   "id": "bench",
+   "state": "day",
+   "tilesW": 1.5,
+   "tilesH": 0.688,
+   "anchor": "bottom-left; stands on the bottom edge",
+   "note": "Park bench, cast-iron ends and timber slats."
+  },
+  {
+   "path": "scenery/busstop.png",
+   "width": 192,
+   "height": 160,
+   "kind": "scenery",
+   "id": "busstop",
+   "state": "day",
+   "tilesW": 3.0,
+   "tilesH": 2.5,
+   "anchor": "bottom-left; stands on the bottom edge",
+   "note": "Bus shelter with a pole sign on the right."
+  },
+  {
+   "path": "scenery/car.a.png",
+   "width": 192,
+   "height": 72,
+   "kind": "scenery",
+   "id": "car.a",
+   "state": "day",
+   "tilesW": 3.0,
+   "tilesH": 1.125,
+   "anchor": "bottom-left; stands on the bottom edge",
+   "note": "Hatchback, facing right.",
+   "facing": "right"
+  },
+  {
+   "path": "scenery/car.b.png",
+   "width": 192,
+   "height": 68,
+   "kind": "scenery",
+   "id": "car.b",
+   "state": "day",
+   "tilesW": 3.0,
+   "tilesH": 1.062,
+   "anchor": "bottom-left; stands on the bottom edge",
+   "note": "Saloon, facing right.",
+   "facing": "right"
+  },
+  {
+   "path": "scenery/car.c.png",
+   "width": 208,
+   "height": 88,
+   "kind": "scenery",
+   "id": "car.c",
+   "state": "day",
+   "tilesW": 3.25,
+   "tilesH": 1.375,
+   "anchor": "bottom-left; stands on the bottom edge",
+   "note": "Delivery van, facing right.",
+   "facing": "right"
+  },
+  {
+   "path": "ui/logo.png",
+   "width": 1024,
+   "height": 400,
+   "kind": "ui",
+   "id": "logo"
+  },
+  {
+   "path": "_contact.png",
+   "width": 1680,
+   "height": 1276,
+   "kind": "review",
+   "id": "contact_sheet"
+  },
+  {
+   "path": "_tower.png",
+   "width": 2048,
+   "height": 1344,
+   "kind": "review",
+   "id": "seam_test_tower"
+  }
+ ]
+}

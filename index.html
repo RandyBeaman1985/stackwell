@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="Stackwell: an original tower-management game about keeping a tall building moving." />
+    <title>Stackwell</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #10131c; }
+      #app { position: fixed; inset: 0; }
+      #stage { position: absolute; inset: 0; }
+      #ui { position: absolute; inset: 0; pointer-events: none; }
+      #boot-error { position: absolute; inset: 0; display: grid; place-items: center; padding: 2rem; color: #f1f3f8; font: 16px/1.5 system-ui, sans-serif; text-align: center; }
+    </style>
+  </head>
+  <body>
+    <div id="app"><div id="stage"></div><div id="ui"></div></div>
+    <script type="module" src="/src/app/main.ts"></script>
+  </body>
+</html>

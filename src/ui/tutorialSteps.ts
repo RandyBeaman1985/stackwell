@@ -1,0 +1,250 @@
+// Guided first tower: pure step logic. Progress is stored in sim.state.tutorial flags, so it saves and loads with the tower.
+import type { ViewState } from '../app/contract';
+import type { BuildableId, Sim } from '../sim';
+import { ROOM_DEFS } from '../sim';
+
+export interface TutCtx { sim: Sim; view: Readonly<ViewState> }
+
+/** A tile rectangle for the renderer to outline (ViewState.guide). */
+export type Guide = NonNullable<ViewState['guide']>;
+
+export interface TutorialStep {
+  id: string;
+  title: string;
+  text: string;
+  /** build card to point at (falls back to its category tab when the card is hidden) */
+  build?: BuildableId[];
+  /** extra elements to point at */
+  spot?: string[];
+  check(c: TutCtx): boolean;
+  /** step only completes when the player presses its button */
+  manual?: boolean;
+  /** where the camera should look when the step begins: a floor to frame (x = middle of the lobby) */
+  focusFloor?: number;
+  /** tile rectangle to outline on the canvas while the step is current (null = nothing to point at right now) */
+  guide?(c: TutCtx): Guide | null;
+  /** copy that depends on the game (live requirements); falls back to `text` */
+  liveText?(c: TutCtx): string;
+  /** an optional chapter after the first tower: skippable on its own */
+  chapter?: boolean;
+}
+
+export const FLAG_ACTIVE = 'tut.active';
+export const FLAG_SKIPPED = 'tut.skipped';
+/** the player chose "keep learning" at the end of the first tower: the optional chapters follow */
+export const FLAG_MORE = 'tut.more';
+export const stepFlag = (id: string): string => `tut.done.${id}`;
+
+const count = (sim: Sim, ...kinds: string[]): number => sim.state.rooms.filter((r) => kinds.includes(r.kind)).length;
+
+
+// ───────────────────────────── where to build: tile rectangles for the on-canvas guide ─────────────────────────────
+
+function lobby(sim: Sim): { x0: number; x1: number } | null {
+  const rs = sim.state.rooms.filter((r) => r.kind === 'concourse' && r.floor === 0);
+  if (!rs.length) return null;
+  return { x0: Math.min(...rs.map((r) => r.x)), x1: Math.max(...rs.map((r) => r.x + r.w)) };
+}
+
+/**
+ * Leftmost x of `n` side-by-side rooms of `kind` on `floor` that the sim would accept, closest to `nearX`.
+ * Uses the sim's own ghost check, so what the guide outlines is always buildable.
+ */
+export function findSpot(sim: Sim, kind: BuildableId, floor: number, n: number, nearX: number): number | null {
+  const w = ROOM_DEFS[kind].w;
+  const best: { x: number; d: number }[] = [];
+  for (let x = 0; x + w * n <= 120; x++) best.push({ x, d: Math.abs(x + (w * n) / 2 - nearX) });
+  best.sort((a, b) => a.d - b.d || a.x - b.x);
+  for (const { x } of best) {
+    const rs = sim.query.ghost({ kind, floor, xs: Array.from({ length: n }, (_, i) => x + i * w) });
+    if (rs.length === n && rs.every((r) => r.ok)) return x;
+  }
+  return null;
+}
+
+const guideFor = (sim: Sim, kind: BuildableId, floor: number, n: number, label: string): Guide | null => {
+  const l = lobby(sim);
+  const x = findSpot(sim, kind, floor, n, l ? (l.x0 + l.x1) / 2 : 60);
+  return x === null ? null : { floor, x, w: ROOM_DEFS[kind].w * n, h: 1, label };
+};
+
+/** Where the first lift could go: two tiles near the middle of the lobby, starting on the ground floor. */
+function liftGuide(sim: Sim): Guide | null {
+  const l = lobby(sim);
+  if (!l) return null;
+  const w = ROOM_DEFS.lift_local.w;
+  const x = Math.round((l.x0 + l.x1) / 2 - w / 2);
+  return { floor: 0, x, w, h: 5, label: 'Drag the lift up from here' };
+}
+
+/** Where a room goes beside the first lift on `floor`, using the sim's own placement check. */
+function besideLift(sim: Sim, kind: BuildableId, floor: number, n: number, label: string): Guide | null {
+  const sh = sim.state.shafts[0];
+  const near = sh ? sh.x + sh.w / 2 : undefined;
+  if (near === undefined) return guideFor(sim, kind, floor, n, label);
+  const x = findSpot(sim, kind, floor, n, near);
+  return x === null ? null : { floor, x, w: ROOM_DEFS[kind].w * n, h: 1, label };
+}
+
+export const STEPS: TutorialStep[] = [
+  {
+    id: 'lobby', focusFloor: 0, title: 'Lay the lobby',
+    text: 'Everyone enters at street level. Pick Concourse in the Transit tab, then drag along the ground floor to lay a lobby at least 8 tiles wide.',
+    build: ['concourse'],
+    guide: ({ sim }) => {
+      const l = lobby(sim);
+      const have = l ? l.x1 - l.x0 : 0;
+      return l ? { floor: 0, x: l.x1, w: Math.max(4, 12 - have), h: 1, label: 'Keep dragging: widen the lobby' } : { floor: 0, x: 54, w: 12, h: 1, label: 'Drag a lobby along here' };
+    },
+    check: ({ sim }) => sim.state.rooms.filter((r) => r.kind === 'concourse' && r.floor === 0).reduce((a, r) => a + r.w, 0) >= 8,
+  },
+  {
+    id: 'connect', focusFloor: 2, title: 'Connect the floors',
+    text: 'People will climb at most three flights of stairs. Place a Local lift on the lobby and drag it up a few floors: it carves its own doorway. In this game, the lifts are the game.',
+    build: ['lift_local', 'stairs'],
+    guide: ({ sim }) => liftGuide(sim),
+    check: ({ sim }) => sim.state.shafts.length > 0 || count(sim, 'stairs', 'escalator') > 0,
+  },
+  {
+    id: 'offices', focusFloor: 1.5, title: 'Open for business',
+    text: 'Build two Studio offices from the Work tab on floor 1 or higher, beside your lift. A green ghost means it fits; a red ghost tells you exactly why not.',
+    build: ['office_s'],
+    guide: ({ sim }) => {
+      const have = count(sim, 'office_s', 'office_l');
+      return besideLift(sim, 'office_s', 1, Math.max(1, 2 - have), have ? 'One more office here' : 'Two offices here, beside the lift');
+    },
+    check: ({ sim }) => count(sim, 'office_s', 'office_l') >= 2,
+  },
+  {
+    id: 'cafe', focusFloor: 1, title: 'Feed your workers',
+    text: 'Workers want lunch close by. Build a Café from the Eat tab, on the ground floor or near the offices.',
+    build: ['cafe'],
+    guide: ({ sim }) => guideFor(sim, 'cafe', 0, 1, 'A café here, next to the lobby') ?? guideFor(sim, 'cafe', 1, 1, 'A café here'),
+    check: ({ sim }) => count(sim, 'cafe', 'diner') >= 1,
+  },
+  {
+    id: 'rush', focusFloor: 1, title: 'Watch the first rush',
+    text: 'Press Space to run time and 2 or 3 to speed it up. Tenants move in during the day. Watch the first workers arrive and queue for your lift.',
+    spot: ['[data-tut="speed"]'],
+    check: ({ sim }) => sim.state.people.some((p) => p.role === 'worker' && p.loc !== 'offsite'),
+  },
+  {
+    id: 'mood', focusFloor: 1, title: 'Read a mood',
+    text: 'Click one of the little people. The inspector shows how they feel and why. Long waits and crowding sour moods, and sour moods empty rooms.',
+    check: ({ view }) => view.selection?.kind === 'person',
+  },
+  {
+    id: 'rent', title: 'Your first rent day',
+    text: 'Rent is collected on Monday at 06:00. Run time at 4x (key 3) and watch the cash. Then open the Ledger (F) for the full breakdown.',
+    spot: ['[data-tut="speed"]', '[data-tut="ledger"]'],
+    check: ({ sim }) => sim.state.ledger.lifetime.rent > 0,
+  },
+  {
+    id: 'finish', title: 'You are running a tower',
+    text: 'From here: keep lifts quick, watch the Advisor chip for the top problem, press O for overlays, and open the Charter (C) to see what unlocks next. Good luck! Or keep learning: six short optional lessons cover moods, long waits, rent levels, charter 2 and hotels.',
+    manual: true,
+    check: () => false,
+  },
+];
+
+const totalCars = (sim: Sim): number => sim.state.shafts.reduce((a, sh) => a + sh.cars.length, 0);
+
+/** Optional lessons after the first tower. They only start when the player asks for them at the finish step. */
+export const CHAPTERS: TutorialStep[] = [
+  {
+    id: 'ch-mood', chapter: true, title: 'Read the mood overlay',
+    text: 'Press O to colour the tower by mood: teal is calm, amber uneasy, magenta fuming. Find the angriest floor, then click a person there to learn why.',
+    spot: ['[data-tut="overlay"]'],
+    check: ({ view }) => view.overlay === 'mood',
+  },
+  {
+    id: 'ch-wait', chapter: true, title: 'Fix a long wait',
+    text: 'Press O again for Lift waits: a hot floor means a long queue. Click that lift, then use Add a car in the inspector, or build a second lift beside it. Waits over five minutes sour moods.',
+    spot: ['[data-tut="overlay"]'],
+    check: ({ sim }) => sim.state.shafts.some((sh) => sh.cars.length >= 2) || sim.state.shafts.length >= 2 || totalCars(sim) >= 2,
+  },
+  {
+    id: 'ch-rent', chapter: true, title: 'Rent levels',
+    text: 'Click a room with a tenant and look at its Rent section. Premium earns more but needs a happier tenant; Budget fills faster. Set one room to a level other than Fair, and watch its satisfaction.',
+    check: ({ sim }) => sim.state.rooms.some((r) => (ROOM_DEFS[r.kind].rentable || ROOM_DEFS[r.kind].hotel) && r.rent !== 'fair'),
+  },
+  {
+    id: 'ch-charter2', chapter: true, title: 'Earn charter 2',
+    text: 'The city grants charter 2, Corner Block, once its requirements are met. Open the Charter panel (C) to see them. It unlocks hotels, boutiques and diners.',
+    spot: ['[data-tut="charter"]'],
+    liveText: ({ sim }) => {
+      const cp = sim.query.charterProgress();
+      const left = (cp.next?.requirements ?? []).filter((r) => !r.met);
+      return `The city grants charter 2, Corner Block, once its requirements are met. It unlocks hotels, boutiques and diners.${left.length ? ` Still needed: ${left.map((r) => `${r.label} (${Math.round(r.current)}/${r.target})`).join('; ')}.` : ' Everything is met: the city will grant it within the hour.'}`;
+    },
+    check: ({ sim }) => sim.state.charter.level >= 2,
+  },
+  {
+    id: 'ch-hotel', chapter: true, title: 'Hotel rooms',
+    text: 'Guests pay per night and check in from mid-afternoon. Build two Guest rooms from the Stay tab, near your lift. Remember: guests leave rooms dirty.',
+    build: ['hotel_room'], focusFloor: 2,
+    guide: ({ sim }) => {
+      const n = Math.max(1, 2 - count(sim, 'hotel_room'));
+      return besideLift(sim, 'hotel_room', 2, n, 'Guest rooms here') ?? besideLift(sim, 'hotel_room', 1, n, 'Guest rooms here');
+    },
+    check: ({ sim }) => count(sim, 'hotel_room', 'hotel_suite') >= 2,
+  },
+  {
+    id: 'ch-linen', chapter: true, title: 'Add a linen room',
+    text: 'Cleaners need a Linen room within six floors of the guest rooms, or the rooms stay dirty and guests leave unhappy. Build one from the Services tab.',
+    build: ['housekeeping'], focusFloor: 2,
+    guide: ({ sim }) => besideLift(sim, 'housekeeping', 1, 1, 'A linen room here') ?? besideLift(sim, 'housekeeping', 2, 1, 'A linen room here'),
+    check: ({ sim }) => count(sim, 'housekeeping') >= 1,
+  },
+  {
+    id: 'chdone', chapter: true, title: 'That is the whole course',
+    text: 'You know the loop: build, watch the queues, read the moods, adjust rents, grow. The Charter panel (C) always shows the next goal. Good luck!',
+    manual: true,
+    check: () => false,
+  },
+];
+
+export type TutorialStatus = 'off' | 'active' | 'done';
+
+export function tutorialStatus(sim: Sim): TutorialStatus {
+  const t = sim.state.tutorial;
+  if (!t[FLAG_ACTIVE]) return 'off';
+  if (t[FLAG_SKIPPED] || t[stepFlag('chdone')]) return 'done';
+  if (t[stepFlag('finish')] && !t[FLAG_MORE]) return 'done';
+  return 'active';
+}
+
+/** "Keep learning" at the finish step: start the optional chapters (the finish step is done either way). */
+export function startChapters(sim: Sim): void {
+  sim.apply({ type: 'tutorialFlag', flag: FLAG_MORE, value: true });
+  completeStep(sim, 'finish');
+}
+
+export function startTutorial(sim: Sim): void {
+  sim.apply({ type: 'tutorialFlag', flag: FLAG_ACTIVE, value: true });
+}
+export function skipTutorial(sim: Sim): void {
+  sim.apply({ type: 'tutorialFlag', flag: FLAG_ACTIVE, value: true });
+  sim.apply({ type: 'tutorialFlag', flag: FLAG_SKIPPED, value: true });
+}
+export function completeStep(sim: Sim, id: string): void {
+  sim.apply({ type: 'tutorialFlag', flag: stepFlag(id), value: true });
+}
+
+/**
+ * Walk the steps in order, marking each finished step whose condition holds, and return the current one.
+ * Steps stay finished even if the player later tears the building down.
+ */
+export function advance(c: TutCtx): { index: number; step: TutorialStep | null; justCompleted: string[] } {
+  const done: string[] = [];
+  if (tutorialStatus(c.sim) !== 'active') return { index: -1, step: null, justCompleted: done };
+  const flags = c.sim.state.tutorial;
+  const all = flags[FLAG_MORE] ? [...STEPS, ...CHAPTERS] : STEPS;
+  for (let i = 0; i < all.length; i++) {
+    const s = all[i]!;
+    if (flags[stepFlag(s.id)]) continue;
+    if (!s.manual && s.check(c)) { completeStep(c.sim, s.id); done.push(s.id); continue; }
+    return { index: i, step: s, justCompleted: done };
+  }
+  return { index: all.length, step: null, justCompleted: done };
+}

@@ -1,0 +1,5 @@
+# Binary image assets: never diff or line-ending-convert them.
+*.png binary
+
+# Everything else: normalise to LF in the repository.
+* text=auto eol=lf

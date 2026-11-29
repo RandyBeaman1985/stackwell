@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Stackwell audio demo</title>
+  <style>
+    :root { color-scheme: light dark; --bg:#f6efe3; --fg:#2e2418; --card:#fffaf0; --line:#d9c9ac; --accent:#c4672a; }
+    @media (prefers-color-scheme: dark) { :root { --bg:#1c1712; --fg:#f0e4d0; --card:#26201a; --line:#3d3328; --accent:#e58a4a; } }
+    body { margin:0; padding:16px; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+    h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:13px; text-transform:uppercase; letter-spacing:.08em; margin:0 0 8px; opacity:.7; }
+    p.note { margin:0 0 16px; opacity:.75; }
+    main { display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); max-width:1100px; }
+    section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; }
+    .cues { display:flex; flex-wrap:wrap; gap:6px; }
+    button { font:inherit; padding:5px 9px; border-radius:6px; border:1px solid var(--line); background:transparent; color:inherit; cursor:pointer; }
+    button:hover { border-color:var(--accent); } button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+    label { display:grid; grid-template-columns:130px 1fr 54px; gap:8px; align-items:center; margin:3px 0; }
+    label.check { grid-template-columns:auto 1fr; } output { font-variant-numeric:tabular-nums; text-align:right; opacity:.8; }
+    .meter { height:10px; background:var(--line); border-radius:5px; overflow:hidden; } .meter > i { display:block; height:100%; width:0; background:var(--accent); }
+    code { font-size:12px; opacity:.8; }
+  </style>
+</head>
+<body>
+  <h1>Stackwell audio demo</h1>
+  <p class="note">Everything here is synthesised live with WebAudio. Press Start (browsers need a click first), then audition cues and drag the scene sliders.</p>
+  <main>
+    <section>
+      <h2>Engine</h2>
+      <p><button id="start" class="primary">Start audio</button> <button id="mute">Mute</button> <span id="state">locked</span></p>
+      <div class="meter" title="master level"><i id="meter"></i></div>
+      <p><code id="music">music: -</code></p>
+    </section>
+    <section><h2>Volumes</h2><div id="volumes"></div></section>
+    <section><h2>Scene</h2><div id="scene"></div></section>
+    <section style="grid-column:1/-1"><h2>Cues</h2><div class="cues" id="cues"></div></section>
+  </main>
+  <script type="module" src="/src/audio/demo.ts"></script>
+</body>
+</html>
