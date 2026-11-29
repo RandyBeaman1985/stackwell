@@ -13,6 +13,7 @@ bottom edge of the image; cars face right.
   scenery/bench.png        96 x  44
   scenery/busstop.png     192 x 160   shelter + pole sign
   scenery/car.{a,b,c}.png 192 x 72 / 192 x 68 / 208 x 88   hatchback, saloon, van (facing right)
+  scenery/car.{d,e,f,g,h}.png 192x72 / 320x112 / 208x88 / 200x72 / 160x64   taxi, city bus, pickup, estate, city car
 """
 import math
 import random
@@ -32,6 +33,11 @@ NAMES = {
     'car.a': dict(w=192, h=72),
     'car.b': dict(w=192, h=68),
     'car.c': dict(w=208, h=88),
+    'car.d': dict(w=192, h=72),     # taxi
+    'car.e': dict(w=320, h=112),    # city bus
+    'car.f': dict(w=208, h=88),     # pickup
+    'car.g': dict(w=200, h=72),     # estate
+    'car.h': dict(w=160, h=64),     # city car
 }
 
 
@@ -433,10 +439,109 @@ def _build_car_c():
     return L, H
 
 
+def _build_car_d():
+    """Taxi: saloon body in cab yellow with a checker band and a roof sign."""
+    L, H = 3.0, 1.18
+    prof = [(0.03, 0.2), (0.03, 0.6), (0.2, 0.76), (0.9, 0.78), (1.3, 1.04), (1.9, 1.04), (2.26, 0.82), (2.9, 0.72), (2.97, 0.5), (2.94, 0.2)]
+    wins = [[(1.06, 0.82), (1.34, 0.98), (1.52, 0.98), (1.52, 0.82)], [(1.6, 0.82), (1.6, 0.98), (1.88, 0.98), (2.12, 0.82)]]
+    paint, dk, glass, trim = _car('#dcae38', prof, wins, [(0.7, 0.225, 0.205), (2.3, 0.225, 0.205)], L, H, 'saloon')
+    box(1.54, -0.02, 0.2, 1.57, 0.0, 1.0, dk)
+    box(1.08, -0.02, 0.5, 1.26, 0.0, 0.54, mat('#e8e2d6', metal=0.6, rough=0.3), r=0.005)
+    box(1.88, -0.02, 0.5, 2.06, 0.0, 0.54, mat('#e8e2d6', metal=0.6, rough=0.3), r=0.005)
+    ink, pale = mat('#26282b', rough=0.5), mat('#f1eee4', rough=0.5)
+    for i in range(18):                                   # checker band along the doors
+        x = 0.34 + i * 0.14
+        box(x, -0.025, 0.58, x + 0.07, -0.0, 0.64, ink if i % 2 == 0 else pale)
+        box(x + 0.07, -0.025, 0.64, x + 0.14, -0.0, 0.7, ink if i % 2 == 0 else pale)
+    box(1.45, 0.17, 1.04, 1.85, 0.4, 1.17, mat('#f4f1ea', rough=0.4), r=0.02)        # roof sign
+    box(1.5, 0.15, 1.08, 1.8, 0.17, 1.14, mat('#2a2d31', rough=0.5))
+    _day_lights(L, H)
+    return L, H
+
+
+def _build_car_e():
+    """City bus: long single-decker, teal with a cream waist band, glazed door at the front (right)."""
+    L, H = 5.0, 1.72
+    prof = [(0.04, 0.3), (0.04, 1.5), (0.16, 1.66), (4.78, 1.66), (4.94, 1.5), (4.98, 0.62), (4.94, 0.3)]
+    wins = []
+    x = 0.3
+    while x + 0.5 < 3.75:
+        wins.append([(x, 0.98), (x, 1.46), (x + 0.5, 1.46), (x + 0.5, 0.98)])
+        x += 0.58
+    wins.append([(3.95, 0.5), (3.95, 1.46), (4.3, 1.46), (4.3, 0.5)])                 # door leaf
+    wins.append([(4.38, 0.5), (4.38, 1.46), (4.72, 1.46), (4.72, 0.5)])
+    wins.append([(4.78, 1.0), (4.78, 1.5), (4.9, 1.5), (4.94, 1.0)])                  # windscreen edge
+    paint, dk, glass, trim = _car('#4c8f86', prof, wins, [(1.0, 0.3, 0.28), (4.0, 0.3, 0.28)], L, H, 'bus')
+    cream = mat('#ece3cc', rough=0.45, coat=0.4)
+    box(0.12, -0.03, 0.62, 4.9, 0.0, 0.8, cream, r=0.01)                              # waist band
+    box(3.9, -0.03, 0.42, 3.93, 0.0, 1.5, dk)                                          # door gaps
+    box(4.34, -0.03, 0.42, 4.37, 0.0, 1.5, dk)
+    box(4.74, -0.03, 0.42, 4.77, 0.0, 1.5, dk)
+    for i in range(3):                                                                 # roof vents
+        box(0.8 + i * 1.2, 0.15, 1.66, 1.5 + i * 1.2, 0.4, 1.74, trim, r=0.03)
+    box(4.4, -0.03, 1.5, 4.9, 0.0, 1.62, mat('#2a2d31', rough=0.5))                    # destination blind
+    box(4.45, -0.035, 1.53, 4.85, -0.01, 1.59, mat('#e8c04a', rough=0.5))
+    _day_lights(L, H)
+    return L, H
+
+
+def _build_car_f():
+    """Pickup: terracotta-red crew cab, open load bed with crates."""
+    L, H = 3.25, 1.375
+    prof = [(0.04, 0.22), (0.04, 0.86), (1.5, 0.88), (1.58, 1.26), (1.72, 1.33), (2.28, 1.33), (2.55, 0.98), (3.15, 0.9), (3.22, 0.5), (3.18, 0.22)]
+    wins = [[(1.7, 0.94), (1.76, 1.24), (2.0, 1.24), (2.0, 0.94)], [(2.06, 0.94), (2.06, 1.24), (2.26, 1.24), (2.46, 0.94)]]
+    paint, dk, glass, trim = _car('#46607a', prof, wins, [(0.7, 0.25, 0.23), (2.55, 0.25, 0.23)], L, H, 'pickup', trim_col='#3c4046')
+    box(1.99, -0.02, 0.24, 2.02, 0.0, 1.2, dk)
+    box(1.78, -0.02, 0.62, 1.94, 0.0, 0.66, mat('#e8e2d6', metal=0.6, rough=0.3), r=0.005)
+    # load bed: rails, crates and a coil of rope
+    box(0.08, 0.02, 0.86, 1.46, 0.53, 0.92, dk, r=0.01)
+    wood = mat('#b58b5a', rough=0.7)
+    box(0.25, 0.1, 0.92, 0.8, 0.45, 1.3, wood, r=0.015)
+    box(0.9, 0.1, 0.92, 1.35, 0.45, 1.14, mat('#9a7448', rough=0.7), r=0.015)
+    for z in (1.05, 1.2):
+        box(0.25, -0.005, z, 0.8, 0.0, z + 0.025, mat('#7a5a38', rough=0.8))
+    box(0.1, -0.02, 0.3, 3.15, 0.0, 0.34, dk)
+    _day_lights(L, H)
+    return L, H
+
+
+def _build_car_g():
+    """Estate wagon: sage green, long roof with rails and a tailgate."""
+    L, H = 3.125, 1.2
+    prof = [(0.04, 0.2), (0.04, 1.0), (0.14, 1.1), (1.9, 1.12), (2.3, 0.84), (2.98, 0.74), (3.06, 0.5), (3.02, 0.2)]
+    wins = [[(0.2, 0.84), (0.2, 1.04), (0.95, 1.04), (0.95, 0.84)], [(1.05, 0.84), (1.05, 1.04), (1.8, 1.04), (2.1, 0.84)]]
+    paint, dk, glass, trim = _car('#7f9c68', prof, wins, [(0.7, 0.235, 0.215), (2.45, 0.235, 0.215)], L, H, 'estate')
+    box(0.98, -0.02, 0.2, 1.01, 0.0, 1.05, dk)
+    box(1.76, -0.02, 0.2, 1.79, 0.0, 1.05, dk)
+    for x in (1.1, 1.82):
+        box(x, -0.02, 0.5, x + 0.16, 0.0, 0.54, mat('#e8e2d6', metal=0.6, rough=0.3), r=0.005)
+    box(0.2, 0.08, 1.12, 1.9, 0.16, 1.16, trim, r=0.01)                                # roof rails
+    box(0.2, 0.4, 1.12, 1.9, 0.48, 1.16, trim, r=0.01)
+    for x in (0.5, 1.5):
+        box(x, 0.08, 1.12, x + 0.04, 0.48, 1.2, trim)
+    _day_lights(L, H)
+    return L, H
+
+
+def _build_car_h():
+    """City car: short and tall-ish, lilac."""
+    L, H = 2.5, 1.0
+    prof = [(0.04, 0.2), (0.04, 0.62), (0.14, 0.74), (0.5, 0.8), (0.8, 1.0), (1.6, 1.0), (1.9, 0.8), (2.4, 0.7), (2.46, 0.5), (2.42, 0.2)]
+    wins = [[(0.62, 0.84), (0.88, 0.97), (1.2, 0.97), (1.2, 0.84)], [(1.28, 0.84), (1.28, 0.97), (1.58, 0.97), (1.78, 0.84)]]
+    paint, dk, glass, trim = _car('#9680b0', prof, wins, [(0.58, 0.22, 0.2), (1.95, 0.22, 0.2)], L, H, 'mini')
+    box(1.24, -0.02, 0.2, 1.27, 0.0, 0.96, dk)
+    box(0.88, -0.02, 0.5, 1.04, 0.0, 0.54, mat('#e8e2d6', metal=0.6, rough=0.3), r=0.005)
+    box(1.44, -0.02, 0.5, 1.6, 0.0, 0.54, mat('#e8e2d6', metal=0.6, rough=0.3), r=0.005)
+    box(0.8, 0.0, 1.0, 1.6, 0.55, 1.03, mat('#e8e2d6', rough=0.5), r=0.01)             # pale roof
+    _day_lights(L, H)
+    return L, H
+
+
 BUILDERS = {
     'streetlamp': _build_streetlamp, 'tree.a': _build_tree_a, 'tree.b': _build_tree_b,
     'bench': _build_bench, 'busstop': _build_busstop,
     'car.a': _build_car_a, 'car.b': _build_car_b, 'car.c': _build_car_c,
+    'car.d': _build_car_d, 'car.e': _build_car_e, 'car.f': _build_car_f, 'car.g': _build_car_g, 'car.h': _build_car_h,
 }
 
 

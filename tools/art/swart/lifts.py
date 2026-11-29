@@ -23,11 +23,11 @@ Z = FLOOR_Z
 
 KINDS = {
     'local':   {'w': 2, 'frame': '#7f93a8', 'frame_hi': '#a9bccd', 'door': '#c9d0d6', 'accent': '#5b7a99', 'cab': '#efe3cd',
-                'dado': '#a9825f', 'back': '#3a4654', 'trim': '#5b7a99', 'floor': '#8a7a68', 'lamp': '#fff0d0'},
+                'dado': '#a9825f', 'back': '#8a9db0', 'trim': '#5b7a99', 'floor': '#8a7a68', 'lamp': '#fff0d0'},
     'express': {'w': 3, 'frame': '#c9a24a', 'frame_hi': '#ecd48a', 'door': '#d8c08a', 'accent': '#2f3d5c', 'cab': '#f1e2c0',
-                'dado': '#6e4630', 'back': '#2b3447', 'trim': '#c9a24a', 'floor': '#5a4636', 'lamp': '#ffe8bd'},
+                'dado': '#6e4630', 'back': '#8d93ad', 'trim': '#c9a24a', 'floor': '#5a4636', 'lamp': '#ffe8bd'},
     'service': {'w': 2, 'frame': '#7a8794', 'frame_hi': '#a6b1bb', 'door': '#8d959c', 'accent': '#f2c14e', 'cab': '#d9d4c6',
-                'dado': '#7a8086', 'back': '#3b4047', 'trim': '#f2c14e', 'floor': '#6a6e72', 'lamp': '#fff3dc'},
+                'dado': '#7a8086', 'back': '#9aa098', 'trim': '#f2c14e', 'floor': '#6a6e72', 'lamp': '#fff3dc'},
 }
 
 DOOR_H = 1.95          # true-space landing opening height (people 0.875 tall)
@@ -53,19 +53,28 @@ def build_shaft(kind, piece, night=False):
     D = 1.0
     core.reset_scene()
     # ---- back wall: painted block with fine courses (period divides the 3-unit cell) so it tiles
-    back_col = mix(k['back'], '#000000', 0.15) if night else mix(k['back'], '#ffffff', 0.1)
+    back_col = mix(k['back'], '#33428a', 0.3) if night else mix(k['back'], '#ffffff', 0.0)
     backm = mat(back_col, rough=0.9)
     box(-0.05, D, -0.5, W + 0.05, D + 0.1, H + 0.5, backm)
-    course = mat(mix(back_col, '#000000', 0.35), rough=0.95)
+    course = mat(mix(back_col, '#000000', 0.22), rough=0.95)
     for i in range(0, 13):
         zz = i * 0.25
         box(T_WALL, D - 0.012, zz - 0.006, W - T_WALL, D, zz + 0.006, course)
-    sidem = mat(mix(back_col, '#ffffff', 0.08), rough=0.85)
+    sidem = mat(mix(back_col, '#000000', 0.12), rough=0.85)
     box(-0.02, -0.02, -0.5, T_WALL, D + 0.1, H + 0.5, sidem)
     box(W - T_WALL, -0.02, -0.5, W + 0.02, D + 0.1, H + 0.5, sidem)
 
+    # ---- floor markers: painted level stripe, hip-height tick marks and a warm pit-line on the back wall
+    stripe = mat(mix(k['trim'], '#ffffff', 0.25), rough=0.7)
+    box(T_WALL, D - 0.016, Z + 0.02, W - T_WALL, D - 0.004, Z + 0.07, stripe)
+    for zz in (Z + 1.0, Z + 2.0):
+        box(T_WALL, D - 0.012, zz - 0.006, W - T_WALL, D, zz + 0.006, mat(mix(back_col, '#ffffff', 0.35), rough=0.8))
+    for x in (T_WALL + 0.12, W - T_WALL - 0.12):
+        for zz in (Z + 0.45, Z + 1.5):
+            box(x - 0.09, D - 0.016, zz - 0.02, x + 0.09, D - 0.004, zz + 0.02, stripe)
+
     # ---- guide rails (two, car side) with bracket clips every half unit
-    railm = mat('#9aa3ab', metal=0.75, rough=0.28)
+    railm = mat('#cfd6dc', metal=0.6, rough=0.3)
     clipm = mat('#5c636b', metal=0.5, rough=0.4)
     for x in (T_WALL + 0.12, W - T_WALL - 0.12):
         box(x - 0.025, D - 0.14, -0.5, x + 0.025, D - 0.02, H + 0.5, railm, r=0.006)
@@ -233,13 +242,13 @@ def build_shaft(kind, piece, night=False):
 
     # ---- lighting: identical for every piece of a given flavour so they tile
     if night:
-        core.world('#141a30', 0.2)
-        core.area_light(W / 2, -3, H * 0.9, 5.5 * W, size=(W + 2, 2), color='#9fb2f0', rot=(58, 0, 0))
+        core.world('#3a4a82', 1.0)
+        core.area_light(W / 2, -3, H * 0.9, 26 * W, size=(W + 2, 2), color='#a9baf5', rot=(58, 0, 0))
         core.area_light(W / 2, 0.5, H - 0.4, 1.5, size=(0.4, 0.4), color='#ffcf9a')
         core.area_light(W / 2, -0.4, Z + DOOR_H + 0.3, 6 * W, size=(W * 0.6, 0.25), color='#ffd9a0', rot=(90, 0, 0))
     else:
-        core.world('#dfe5ea', 0.5)
-        core.area_light(W / 2, -3, H * 0.9, 25 * W, size=(W + 2, 2), color='#fff4e6', rot=(58, 0, 0))
+        core.world('#eef2f6', 0.7)
+        core.area_light(W / 2, -3, H * 0.9, 34 * W, size=(W + 2, 2), color='#fff4e6', rot=(58, 0, 0))
         core.area_light(W / 2, 0.5, H - 0.4, 6.0, size=(0.4, 0.4), color='#e6eef8')
     core.warp_scene(W, H, depth=D, inset_b=0.0, inset_t=0.0, inset_x=8 / PX)
     core.camera_ortho(0, W, 0, H)

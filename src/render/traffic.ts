@@ -40,7 +40,7 @@ export function carAt(out: CarOut, lane: 0 | 1, slot: number, t: number, span: S
   const speed = MIN_SPEED + (MAX_SPEED - MIN_SPEED) * h(2);
   const len = span.x1 - span.x0;
   out.dir = dir;
-  out.variant = Math.floor(h(3) * 3);
+  out.variant = Math.floor(h(3) * 8);
   out.parked = false;
   out.braking = false;
   out.moving = true;

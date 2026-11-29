@@ -1,7 +1,7 @@
 // Room satisfaction (with breakdown), noise, amenities, tenant move-in/move-out, hotel bookings,
 // and staffing of service rooms.
 import {
-  DEMAND_MULT, FREE_WASTE_POP, RENT_APPEAL, RENT_THRESHOLD, TENANCY_LOG_LIMIT,
+  DEMAND_MULT, FREE_WASTE_POP, RENT_APPEAL, RENT_THRESHOLD, REPUTATION_PER_MOVE_OUT, TENANCY_LOG_LIMIT,
   WASTE_ROOM_CAPACITY,
 } from './constants';
 import { dayOf, hourOf } from './clock';
@@ -111,8 +111,9 @@ export function satWeights(k: RoomKind): SatParts {
   const def = ROOM_DEFS[k];
   if (def.commercial) return { mood: 0.35, noise: 0, amenities: 0, rent: 0.2, service: 0.25, cleanliness: 0.2 };
   if (def.hotel) return { mood: 0.3, noise: 0.15, amenities: 0.12, rent: 0.08, service: 0.15, cleanliness: 0.2 };
-  if (k === 'apartment' || k === 'penthouse') return { mood: 0.25, noise: 0.2, amenities: 0.2, rent: 0.12, service: 0.18, cleanliness: 0.05 };
-  return { mood: 0.25, noise: 0.1, amenities: 0.17, rent: 0.13, service: 0.3, cleanliness: 0.05 };
+  // lift service weighs heavily: tenants put up with a lot, but not with a commute that eats the morning
+  if (k === 'apartment' || k === 'penthouse') return { mood: 0.23, noise: 0.18, amenities: 0.17, rent: 0.12, service: 0.25, cleanliness: 0.05 };
+  return { mood: 0.23, noise: 0.1, amenities: 0.12, rent: 0.1, service: 0.4, cleanliness: 0.05 };
 }
 
 const REQUIRED_QUALITY: Record<Room['rent'], number> = { budget: 25, fair: 45, premium: 62, luxe: 75 };
@@ -152,7 +153,7 @@ export function computeParts(ctx: Ctx, r: Room, avgMood: number): SatParts {
   if (def.commercial) rent = COMMERCIAL_PRICE_FEEL[r.rent];
   else {
     const view = r.kind === 'apartment' || r.kind === 'penthouse' || r.kind === 'office_l' ? Math.min(10, r.floor / 4) : Math.min(5, r.floor / 8);
-    const quality = mood * 0.35 + amenities * 0.25 + service * 0.25 + noise * 0.15 + view;
+    const quality = mood * 0.3 + amenities * 0.2 + service * 0.35 + noise * 0.15 + view;
     rent = clamp(70 + (quality - REQUIRED_QUALITY[r.rent]) * 1.4);
   }
   return { mood: clamp(mood), noise, amenities, rent, service, cleanliness };
@@ -254,6 +255,8 @@ export function moveOut(ctx: Ctx, r: Room, reason: MoveOutReason, text: string):
   r.members.length = 0;
   r.tenant = null;
   r.accrued = Math.round(r.accrued); // final partial rent is still paid on Monday
+  // a tenant who leaves unhappy tells the city: the next ones are harder to find
+  if (reason !== 'demolished') ctx.s.stats.reputation = Math.max(0, Math.round((ctx.s.stats.reputation - REPUTATION_PER_MOVE_OUT) * 10) / 10);
   const full = `${t.name} moved out: ${text}.`;
   log(ctx, r, 'out', t.name, reason, full);
   ctx.ev.push({ type: 'tenantOut', roomId: r.id, tenant: t.name, reason, text: full });
@@ -294,6 +297,7 @@ export function attractTenants(ctx: Ctx): void {
   // businesses want a lively mixed-use address: office demand thins out when the tower is all desks
   const st = s.stats;
   const market = officeMarket(st);
+  const heard = Math.min(65, st.avgMood + 5);
   for (const r of s.rooms) {
     const def = ROOM_DEFS[r.kind];
     if (!def.rentable || r.tenant || r.closedUntil > s.tick) continue;
@@ -301,8 +305,10 @@ export function attractTenants(ctx: Ctx): void {
     let base = r.kind === 'penthouse' ? 0.02 : r.kind === 'apartment' ? 0.045 : 0.06;
     if (r.kind === 'office_s' || r.kind === 'office_l') base *= Math.pow(market, 4);
     const parts = computeParts(ctx, r, s.stats.avgMood);
-    const predicted = scoreOf(r.kind, { ...parts, mood: 65 }) + satBonus(r);
-    const fit = Math.max(0.15, Math.min(1.4, (predicted - 25) / 45));
+    // prospective tenants hear how people feel about the building, and judge the room against the rent asked:
+    // a room they would soon give notice in barely draws anyone
+    const predicted = scoreOf(r.kind, { ...parts, mood: heard }) + satBonus(r);
+    const fit = Math.max(0.03, Math.min(1.4, (predicted - RENT_THRESHOLD[r.rent] + 6) / 30));
     const p = base * rep * RENT_APPEAL[r.rent] * fit * DEMAND_MULT[s.difficulty];
     if (chance(s.rng, p)) { r.satParts = parts; moveIn(ctx, r); }
   }

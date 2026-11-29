@@ -2,10 +2,11 @@
 import { describe, it } from 'vitest';
 import { runCompetent } from './bot';
 import { ROOM_DEFS } from '../../../src/sim';
+import { COMMISSIONS, MAX_LIFT_LEVEL, MAX_TIER, isRefittable, liftUpgradeCost, refitCost } from '../../../src/sim/rooms';
 
 describe.skipIf(!process.env['DIAG'])('diagnostics', () => {
   it('state of a competent game at a given day', () => {
-    const r = runCompetent(Number(process.env['SEED'] ?? 1), 'standard', Number(process.env['DAYS'] ?? 90));
+    const r = runCompetent(Number(process.env['SEED'] ?? 1), (process.env['DIFF'] ?? 'standard') as 'standard', Number(process.env['DAYS'] ?? 90), 7, null, { careless: !!process.env['CARELESS'] });
     const s = r.sim.state;
     console.log('charter progress:', JSON.stringify(r.sim.query.charterProgress().next));
     const causes: Record<string, [number, number]> = {};
@@ -21,8 +22,19 @@ describe.skipIf(!process.env['DIAG'])('diagnostics', () => {
     let n = 0;
     for (const rm of s.rooms) if (ROOM_DEFS[rm.kind].rentable) { n++; for (const [k, v] of Object.entries(rm.satParts)) parts[k] = (parts[k] ?? 0) + v; }
     console.log('rentable parts avg:', JSON.stringify(Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, Math.round(v / n)]))));
+    const rs = s.rooms.filter((rm) => ROOM_DEFS[rm.kind].rentable).map((rm) => `${rm.kind}@${rm.floor} sat ${Math.round(rm.sat)} wait ${Math.round(rm.waitEma / 4)}m svc ${rm.satParts.service} am ${rm.satParts.amenities} rent ${rm.satParts.rent} mood ${rm.satParts.mood}${rm.tenant ? '' : ' VACANT'}`);
+    if (process.env['ROOMS']) console.log(rs.join('\n'));
     console.log('stats:', JSON.stringify(s.stats));
     console.log('ledger last week:', JSON.stringify(s.ledger.weeks[s.ledger.weeks.length - 1]));
+    // everything late-game money could still buy: every remaining refit tier, lift level and commission
+    let backlog = 0;
+    for (const rm of s.rooms) {
+      if (!isRefittable(rm.kind)) continue;
+      for (let t = rm.tier ?? 0; t < MAX_TIER; t++) backlog += refitCost(rm.kind, t);
+    }
+    for (const sh of s.shafts) for (const lvl of [sh.drive ?? 0, sh.cabin ?? 0]) for (let l = lvl; l < MAX_LIFT_LEVEL; l++) backlog += liftUpgradeCost(sh, l);
+    for (const c of COMMISSIONS) if (!s.commissions.includes(c.id)) backlog += c.cost;
+    console.log(`improvements: spent ${JSON.stringify(r.spent)}, still to buy ${backlog}`);
     console.log('log:', r.log.slice(-12).join(' | '));
   }, 3_600_000);
 });

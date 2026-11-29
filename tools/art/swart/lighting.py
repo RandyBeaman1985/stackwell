@@ -8,7 +8,7 @@ from .palette import N
 # global multipliers, tuned by eye on the contact sheet
 DAY_KEY = 20.0
 NIGHT_FILL = 3.2
-VACANT_KEY = 13.0
+VACANT_KEY = 24.0
 
 
 def apply(ctx):
@@ -35,11 +35,11 @@ def apply(ctx):
         _fixtures(ctx, power=22, color=N['warm_light'])
         _lamps(ctx, scale=1.0)
     elif st == 'vacant':
-        world('#aab4c0', 0.3 * a)
+        world('#f2f0ea', 0.6 * a)
         area_light(W / 2, -3.0, H * 0.95, VACANT_KEY * W * k * tall, size=(W + 2.5, 2.0),
-                   color='#dce4ee', rot=(58, 0, 0), name='key')
+                   color='#fff6ea', rot=(58, 0, 0), name='key')
         if not ug:
-            sun_light(1.2, rot=(-58, -16, 0), color='#e8eef5', angle=10)
+            sun_light(1.8, rot=(-58, -16, 0), color='#fff4e0', angle=10)
     elif st == 'closed':
         world('#34405e', 0.2 * a)
         area_light(W / 2, -3.0, H * 0.95, 8.0 * W * k * tall, size=(W + 2.5, 2.0),

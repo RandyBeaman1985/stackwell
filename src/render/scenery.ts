@@ -2,13 +2,13 @@
 // has no `scenery/*` sprite for a name; when the art lands the sprite is used instead (same names, same orientation).
 import { Texture } from 'pixi.js';
 
-export type SceneryName = 'sidewalk' | 'streetlamp' | 'tree.a' | 'tree.b' | 'bench' | 'busstop' | 'car.a' | 'car.b' | 'car.c' | 'soil';
-export const SCENERY_NAMES: readonly SceneryName[] = ['sidewalk', 'streetlamp', 'tree.a', 'tree.b', 'bench', 'busstop', 'car.a', 'car.b', 'car.c', 'soil'];
+export type SceneryName = 'sidewalk' | 'streetlamp' | 'tree.a' | 'tree.b' | 'bench' | 'busstop' | 'car.a' | 'car.b' | 'car.c' | 'car.d' | 'car.e' | 'car.f' | 'car.g' | 'car.h' | 'soil';
+export const SCENERY_NAMES: readonly SceneryName[] = ['sidewalk', 'streetlamp', 'tree.a', 'tree.b', 'bench', 'busstop', 'car.a', 'car.b', 'car.c', 'car.d', 'car.e', 'car.f', 'car.g', 'car.h', 'soil'];
 
 /** Fallback sizes in world px (1 px = 1 world px at native resolution). */
 export const FALLBACK_SIZE: Record<SceneryName, [number, number]> = {
   sidewalk: [256, 40], streetlamp: [64, 236], 'tree.a': [230, 280], 'tree.b': [170, 300], bench: [112, 54], busstop: [270, 210],
-  'car.a': [190, 70], 'car.b': [200, 66], 'car.c': [176, 76], soil: [256, 256],
+  'car.a': [190, 70], 'car.b': [200, 66], 'car.c': [176, 76], 'car.d': [192, 72], 'car.e': [320, 112], 'car.f': [208, 88], 'car.g': [200, 72], 'car.h': [160, 64], soil: [256, 256],
 };
 
 const POCHE = '#3d3431';
@@ -270,8 +270,8 @@ export function makeScenery(name: SceneryName): Texture {
     case 'tree.b': return tree('b');
     case 'bench': return bench();
     case 'busstop': return busstop();
-    case 'car.a': return car('a');
-    case 'car.b': return car('b');
-    case 'car.c': return car('c');
+    case 'car.c': case 'car.h': return car('c');
+    case 'car.a': case 'car.d': case 'car.g': return car('a');
+    case 'car.b': case 'car.e': case 'car.f': return car('b');
   }
 }

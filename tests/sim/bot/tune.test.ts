@@ -60,3 +60,18 @@ describe.skipIf(!process.env['TUNE_STRAT'])('strategies', () => {
     }
   }, 3_600_000);
 });
+
+// Weekly books of one game by category: TUNE_LEDGER=1 SEED=1 DAYS=180 [CARELESS=1] npx vitest run tests/sim/bot/tune.test.ts -t ledger --silent=false
+describe.skipIf(!process.env['TUNE_LEDGER'])('weekly ledger', () => {
+  it('prints the books', () => {
+    const r = runCompetent(Number(process.env['SEED'] ?? 1), (process.env['DIFF'] ?? 'standard') as 'standard', Number(process.env['DAYS'] ?? 180), 7, null, { careless: !!process.env['CARELESS'], improvements: !process.env['NOIMP'] });
+    const k = (n: number): string => `${Math.round(n / 1000)}k`.padStart(7);
+    for (const w of r.sim.state.ledger.weeks) {
+      const c = w.byCategory;
+      const sales = c.sales + c.gym + c.tickets + c.parking + c.clinic;
+      console.log(`wk ${String(w.index).padStart(2)} cash ${k(w.cash)} rent ${k(c.rent)} hotel ${k(c.hotel)} sales ${k(sales)} upkeep ${k(c.upkeep)} damage ${k(c.damage)} build ${k(c.construction + c.refund)} net ${k(w.net)}`);
+    }
+    if (process.env['SAMPLES']) for (const d of r.samples) if (d.day % 3 === 0 || r.samples.length <= 30) console.log(`day ${d.day} cash ${d.cash} pop ${d.population} mood ${d.avgMood} rep ${d.reputation} ch ${d.charter} floors ${d.floors} tenants ${d.tenants}/${d.tenants + d.vacant} wait ${d.waitMin}m out ${d.moveOuts}`);
+    console.log(`charters ${JSON.stringify(r.charterDays)} spent ${JSON.stringify(r.spent)} min ${r.minCash} red ${r.maxDaysInRed}`);
+  }, 3_600_000);
+});

@@ -6,7 +6,7 @@ share an identical layout.
 """
 from . import kit
 import math
-from .core import box, cyl, sphere, torus, prism, beam, mat, text, FLOOR_Z, T_WALL, C_TOP
+from .core import box, cyl, sphere, torus, prism, beam, beam_mat, mat, text, FLOOR_Z, T_WALL, C_TOP
 from .palette import N, FAMILY, PRODUCTS, mix
 from .shell import Shell
 
@@ -28,6 +28,14 @@ def shell_for(ctx, wall=None, floor=None, floor_kind='wood', windows='auto', wai
     converted to true space; win_kw drives evenly spaced windows (also builder space):
     n, width, xs, z0, z1, margin, style."""
     fam = ctx.fam
+    if ctx.state == 'vacant':
+        # clean, empty, to let: fresh pale walls (a whisper of the family tint) and a light bare floor
+        wall = mix('#f1eee6', wall or fam['wall'], 0.18)
+        floor = mix('#d4c8b2' if floor_kind in ('wood', 'carpet') else '#cdc9c0', floor or fam['floor'], 0.12)
+        if floor_kind == 'carpet':
+            floor_kind = 'wood'
+        wainscot = None
+        ceiling = '#f4f2ee'
     sh = Shell(ctx.Wt, ctx.floors, wall=wall or fam['wall'], floor=floor or fam['floor'], floor_kind=floor_kind,
                wainscot=wainscot, ceiling=ceiling or N['ceiling'], side_walls=side_walls)
     if windows == 'auto':
@@ -1223,7 +1231,7 @@ def build_hall(ctx):
         if furn and night:
             xt = x + (1.6 if ang > 0 else -1.6) * 0.0 + (0.4 if ang > 0 else -0.4)
             beam(x, z - 0.4, x + (0.55 if ang > 0 else -0.55), Z + 0.46, 0.16, 0.05, 0.36,
-                 M(gcol, rough=1.0, emit=gcol, emit_strength=2.5, alpha=0.065))
+                 beam_mat(gcol, 3.0, 0.32))
     # FOH spot bar over the audience + a follow-spot booth beam
     box(7.0, 0.1, ceil - 0.6, 16.6, 0.2, ceil - 0.55, truss)
     for x in (8.2, 10.2, 12.2, 14.2):
@@ -1232,7 +1240,7 @@ def build_hall(ctx):
         lens = ctx.glow('#fff0c8', 7.0 if night else 2.5, '#c8c0b0') if furn else M('#c8c0b0', rough=0.3)
         box(x - 0.08, 0.08, ceil - 0.96, x + 0.08, 0.24, ceil - 0.92, lens, r=0.01, rot=(0, 35, 0), pivot=(x, 0.16, ceil - 0.6))
         if furn and night:
-            beam(x - 0.2, ceil - 0.9, 3.4 + (x - 8.2) * 0.12, Z + 0.8, 0.16, 0.04, 0.26, M('#fff0c8', rough=1.0, emit='#fff0c8', emit_strength=2.0, alpha=0.022))
+            beam(x - 0.2, ceil - 0.9, 3.4 + (x - 8.2) * 0.12, Z + 0.8, 0.16, 0.04, 0.26, beam_mat('#fff0c8', 2.0, 0.07, power=2.2))
 
     if furn:
         # --- main curtain: drawn open, tied back, with a scalloped valance and fringe
@@ -1566,7 +1574,7 @@ def build_beacon(ctx):
         ctx.lamp(cx, 0.2, Z + 3.6, power=260 if night else 40, color='#ffe0a0', radius=0.3)
         if night:
             # light beams sweeping out through the side windows + a faint upward fan
-            bm = M('#ffe3a0', rough=1.0, emit='#ffd27a', emit_strength=3.0, alpha=0.05)
+            bm = beam_mat('#ffe3a0', 3.0, 0.2, power=2.0)
             beam(cx, Z + 1.95, 0.7, Z + 2.35, ly, 0.05, 0.6, bm, verts=24)
             beam(cx, Z + 1.95, W - 0.7, Z + 2.35, ly, 0.05, 0.6, bm, verts=24)
             beam(cx, Z + 1.95, 1.4, Z + 1.2, ly + 0.05, 0.04, 0.32, bm, verts=24)
@@ -2003,6 +2011,12 @@ def build_concourse(ctx):
             kit.plant(dx0 - 0.35, 0.65, 0.8, kind='tall', pot='#2f3d5c')
             kit.plant(dx1 + 0.35, 0.65, 0.8, kind='tall', pot='#2f3d5c')
         elif sky:
+            # lit-interior dressing: brass wall sconces on the columns, a floor runner and warm pools of light
+            for bx in (x0, x0 + P):
+                box(bx - 0.07, D - 0.42, Z + 1.18, bx + 0.07, D - 0.34, Z + 1.5, gold, r=0.01)
+                box(bx - 0.05, D - 0.5, Z + 1.24, bx + 0.05, D - 0.4, Z + 1.44, ctx.glow('#ffe4b0', 5.0, '#e8dcc0'), r=0.02)
+                ctx.lamp(bx, D - 0.7, Z + 1.34, power=9.0, color='#ffd49a', radius=0.12)
+            box(c - 1.3, 0.25, Z, c + 1.3, D - 0.4, Z + 0.006, M('#9a4f3d', rough=0.95))
             kit.bench(c, 0.55, 1.0, color=N['wood_lt'], leg=N['chrome'], back=False)
             kit.plant(c - 0.95, 0.75, 0.55, kind='bush', pot='#f4f1ea')
             kit.plant(c + 0.95, 0.75, 0.55, kind='bush', pot='#f4f1ea')

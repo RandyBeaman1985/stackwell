@@ -1,5 +1,8 @@
 // Money and ledger. All amounts are integers. Invariant: cash = startCash + Σ lifetime.
-import { BANKRUPTCY_DAYS, MAINTENANCE_RATE, OFFICE_MARKET_BASE, OFFICE_MARKET_RATIO, OFFICE_RENT_FLOOR, RENT_MULT, UPKEEP_MULT } from './constants';
+import {
+  BANKRUPTCY_DAYS, MAINTENANCE_PER_FLOOR, MAINTENANCE_RATE, MAINTENANCE_VACANT_RATE, OFFICE_MARKET_BASE, OFFICE_MARKET_RATIO,
+  OFFICE_RENT_FLOOR, RENT_MULT, TICKS_PER_WEEK, UPKEEP_MULT,
+} from './constants';
 import { ROOM_DEFS, liftUpkeepMult, priceMult } from './rooms';
 import type { LedgerCategory, LedgerPeriod, Money, Room } from './types';
 import { notify } from './notify';
@@ -103,6 +106,18 @@ export function closeWeek(ctx: Ctx, week: number): void {
   for (const r of s.rooms) r.customersWeek = 0;
 }
 
+/**
+ * Weekly building maintenance on a rentable room, before the difficulty multiplier: a share of the rent it is
+ * listed at (its rent level and refit tier set the standard of service), larger while it stands vacant, and
+ * rising with height.
+ */
+export function maintenanceOf(r: Room, tick: number): number {
+  const rate = r.tenant ? MAINTENANCE_RATE : MAINTENANCE_VACANT_RATE;
+  // a room built during the week pays only for the days it has stood
+  const age = Math.min(1, Math.max(0, tick - r.builtTick) / TICKS_PER_WEEK);
+  return Math.round(priceOf(r) * rate * age * (1 + Math.max(0, r.floor) * MAINTENANCE_PER_FLOOR));
+}
+
 /** Weekly upkeep for the current build. */
 export function weeklyUpkeep(ctx: Ctx): number {
   const s = ctx.s;
@@ -111,7 +126,7 @@ export function weeklyUpkeep(ctx: Ctx): number {
     const d = ROOM_DEFS[r.kind];
     total += d.upkeep;
     // building maintenance on rentable space, let or not
-    if (d.rentable) total += Math.round(d.price * MAINTENANCE_RATE);
+    if (d.rentable) total += maintenanceOf(r, s.tick);
   }
   for (const sh of s.shafts) total += Math.round(ROOM_DEFS[sh.kind].lift!.upkeepPerCar * sh.cars.length * liftUpkeepMult(sh));
   if (s.policies.staffOvertime) {

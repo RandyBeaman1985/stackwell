@@ -1,6 +1,7 @@
 // Late-game money sinks: room refits, lift modernisation, civic commissions.
 import { describe, expect, it } from 'vitest';
 import { ROOM_DEFS, loadSim } from '../../src/sim';
+import { COMMISSIONS, LIFT_UPGRADE_FRAC, REFIT_COST_FRAC } from '../../src/sim/rooms';
 import type { SimWithEvents } from '../../src/sim';
 import { must, newSim, run, runDays, smallTower } from './helpers';
 import { checkInvariants } from './invariants';
@@ -19,7 +20,7 @@ describe('room refits', () => {
     const info = sim.query.refit(office.id)!;
     expect(info.locked).toBe(true);
     expect(info.needsCharter).toBe(3);
-    expect(info.nextCost).toBe(Math.round(ROOM_DEFS.office_s.cost * 0.35));
+    expect(info.nextCost).toBe(Math.round(ROOM_DEFS.office_s.cost * REFIT_COST_FRAC[0]!));
     charter(sim, 3);
     must(sim, { type: 'cheat', cheat: 'money', amount: 1_000_000 });
     expect(sim.query.refit(office.id)!.locked).toBe(false);
@@ -45,7 +46,7 @@ describe('room refits', () => {
       total += r.cost;
       expect(office.tier).toBe(tier);
     }
-    expect(total).toBe(Math.round(20_000 * (0.35 + 0.9 + 2.0)));
+    expect(total).toBe(REFIT_COST_FRAC.reduce((n, f) => n + Math.round(20_000 * f), 0));
     expect(sim.query.roomReport(office.id)!.weeklyIncomeEstimate).toBeGreaterThan(rent0 * 1.15);
     expect(sim.check({ type: 'refitRooms', roomIds: [office.id] })).toMatchObject({ ok: false, reason: 'maxedOut' });
     // satisfaction settles higher than an identical, unrefitted neighbour
@@ -71,7 +72,7 @@ describe('room refits', () => {
     expect(sim.state.cash).toBe(cash);
     expect(a!.tier ?? 0).toBe(0);
     const ok = must(sim, { type: 'refitRooms', roomIds: [a!.id, b!.id] });
-    expect(ok.cost).toBe(2 * Math.round(20_000 * 0.35));
+    expect(ok.cost).toBe(2 * Math.round(20_000 * REFIT_COST_FRAC[0]!));
     expect(sim.state.cash).toBe(cash - ok.cost);
   });
 
@@ -110,12 +111,13 @@ describe('lift modernisation', () => {
     const row = imp.shafts.find((s) => s.shaftId === liftId)!;
     expect(row.speed).toBe(0.5);
     expect(row.capacity).toBe(14);
-    expect(row.drive.nextCost).toBe(12_000 * 2);
+    const level1 = Math.round(12_000 * 2 * LIFT_UPGRADE_FRAC[0]!);
+    expect(row.drive.nextCost).toBe(level1);
     const up0 = sim.query.shaftReport(liftId)!.weeklyUpkeep;
     const cash = sim.state.cash;
     const r = must(sim, { type: 'upgradeShaft', shaftId: liftId, part: 'drive' });
-    expect(r.cost).toBe(24_000);
-    expect(sim.state.cash).toBe(cash - 24_000);
+    expect(r.cost).toBe(level1);
+    expect(sim.state.cash).toBe(cash - level1);
     must(sim, { type: 'upgradeShaft', shaftId: liftId, part: 'cabin' });
     const after = sim.query.improvements().shafts.find((s) => s.shaftId === liftId)!;
     expect(after.speed).toBeCloseTo(0.6, 5);
@@ -150,24 +152,24 @@ describe('civic commissions', () => {
   it('cost their price once, are locked by charter, and raise reputation', () => {
     const sim = newSim();
     smallTower(sim, 2);
-    must(sim, { type: 'cheat', cheat: 'money', amount: 30_000_000 });
+    must(sim, { type: 'cheat', cheat: 'money', amount: 40_000_000 });
     expect(sim.check({ type: 'commission', project: 'lobbyMural' })).toMatchObject({ ok: false, reason: 'locked' });
     charter(sim, 5);
     const cash = sim.state.cash;
     must(sim, { type: 'commission', project: 'lobbyMural' });
-    expect(sim.state.cash).toBe(cash - 600_000);
+    expect(sim.state.cash).toBe(cash - COMMISSIONS.find((c) => c.id === 'lobbyMural')!.cost);
     expect(sim.state.commissions).toEqual(['lobbyMural']);
     expect(sim.check({ type: 'commission', project: 'lobbyMural' })).toMatchObject({ ok: false, reason: 'alreadyDone' });
     const infos = sim.query.improvements().commissions;
     expect(infos.find((c) => c.id === 'lobbyMural')!.built).toBe(true);
-    expect(infos.find((c) => c.id === 'skyTelescope')!.cost).toBe(18_000_000);
+    expect(infos.find((c) => c.id === 'skyTelescope')!.cost).toBe(COMMISSIONS.find((c) => c.id === 'skyTelescope')!.cost);
     // reputation settles higher with the commissions than without
     const rep: number[] = [];
     for (const buy of [false, true]) {
       const s2 = newSim(6);
       smallTower(s2, 2);
       charter(s2, 5);
-      must(s2, { type: 'cheat', cheat: 'money', amount: 40_000_000 });
+      must(s2, { type: 'cheat', cheat: 'money', amount: COMMISSIONS.reduce((n, c) => n + c.cost, 0) + 2_000_000 });
       must(s2, { type: 'cheat', cheat: 'fillTenants' });
       if (buy) for (const p of ['lobbyMural', 'atriumFountain', 'lightSculpture', 'skyTelescope'] as const) must(s2, { type: 'commission', project: p });
       runDays(s2, 12);

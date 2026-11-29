@@ -5,6 +5,8 @@
 //   stacked stairwell (swapped for a second local lift when a zone gets busy) · centre R [62,98)
 //   · express lifts [98,104) from charter 3.
 // Lift zones: floors 0–11 (plus basements), then 12k..12k+11 with a sky lobby on 12, 24, 36, 48.
+// Careless profile (CompetentBot.careless): same layouts, but overbuilds on one 2-car local lift up to floor 19 and
+// ignores lifts, mood and services.
 // Naive bot: stacks offices on one lift with one car and never adds cars or food.
 import { createSim, ROOM_DEFS, TICKS_PER_DAY, TICKS_PER_HOUR } from '../../../src/sim';
 import type { BuildableId, Command, Difficulty, RoomKind, SimWithEvents } from '../../../src/sim';
@@ -44,6 +46,14 @@ export interface BotResult {
   log: string[];
   /** money the competent bot put into refits, lift modernisation and commissions */
   spent?: { refit: number; lifts: number; commissions: number };
+  /** lowest cash seen at any hour */
+  minCash: number;
+  /** highest cash seen at any hour */
+  peakCash: number;
+  /** longest run of consecutive day ends in the red */
+  maxDaysInRed: number;
+  /** cash on the day each charter was earned */
+  cashAtCharter: Record<number, number>;
 }
 
 const slabCost = (k: RoomKind): number => 120 * ROOM_DEFS[k].w * ROOM_DEFS[k].h;
@@ -83,6 +93,13 @@ export class CompetentBot {
 
   /** force every centre segment to one layout (single-room strategy experiments) */
   force: RoomKind[] | null = null;
+  /**
+   * Careless profile: the same layouts and charter box-ticking (plant, security, clinic, sky lobby), but it
+   * overbuilds (a new floor whenever it can pay for one, whatever is vacant, with no cash cushion), never adds
+   * lift cars or shafts, builds no café, gardens, basement shops, service lifts or recycling, and never
+   * touches rents, policies or late-game improvements.
+   */
+  careless = false;
 
   constructor(sim: SimWithEvents, force: RoomKind[] | null = null) { this.sim = sim; this.force = force; }
 
@@ -99,10 +116,10 @@ export class CompetentBot {
     this.ok({ type: 'placeRoom', kind: 'stairs', floor: 0, x: COL_B });
     this.ok({ type: 'placeRoom', kind: 'concourse', floor: 0, x: CL[0], w: CL[1] - CL[0] });
     this.ok({ type: 'placeRoom', kind: 'concourse', floor: 0, x: CR[0], w: 30 });
-    this.ok({ type: 'placeRoom', kind: 'cafe', floor: 0, x: CR[0] + 30 });
+    if (!this.careless) this.ok({ type: 'placeRoom', kind: 'cafe', floor: 0, x: CR[0] + 30 });
   }
 
-  zoneOf(f: number): number { return f < 12 ? 0 : Math.min(4, Math.floor(f / 12)); }
+  zoneOf(f: number): number { return f < 12 || this.careless ? 0 : Math.min(4, Math.floor(f / 12)); }
 
   private pick(options: RoomKind[][], width: number): RoomKind[] {
     for (const t of options) if (widthOf(t) === width && t.every((k) => this.unlocked(k))) return t;
@@ -116,7 +133,7 @@ export class CompetentBot {
     if (lvl < 2) return this.pick(CENTRE['offices']!, 36);
     if ([5, 18, 30, 42, 54].includes(f) && lvl >= 2) key = 'service';
     else if (f >= 30 && f % 6 === 3 && lvl >= 4) key = 'luxury';
-    else if (f % 6 === 4 && lvl >= 2) key = 'garden';
+    else if (f % 6 === 4 && lvl >= 2) key = this.careless ? 'mixed' : 'garden';
     else if (f % 4 === 3 && lvl >= 2) key = 'hotel';
     else if (f % 4 === 1) key = 'homes';
     else if (f % 2 === 0) key = 'mixed';
@@ -137,11 +154,12 @@ export class CompetentBot {
     else if (f % 12 === 0) key = 'shop';
     else if (f >= 30 && f % 3 === 0 && this.level() >= 4) key = 'lux';
     else if (f % 4 === 3) key = 'stay';
-    else if (f % 4 === 1) key = 'home';
+    else if (f % 4 === 1) key = this.careless ? 'work' : 'home';
     return this.pick(WINGS[key]!, 18);
   }
 
   reserve(): number {
+    if (this.careless) return 5_000;
     return Math.max(40_000, this.sim.query.ledger().weeklyUpkeep * 1.3);
   }
 
@@ -213,8 +231,9 @@ export class CompetentBot {
       return true;
     }
     const f = this.top + 1;
-    if (f > 60) return false;
-    if (f % 12 === 0) {
+    // the careless bot stretches its one local lift as far as it goes (20 floors) and never builds sky lobbies
+    if (f > (this.careless ? 19 : 60)) return false;
+    if (f % 12 === 0 && !this.careless) {
       if (!this.unlocked('lift_express') || s.cash < 330_000 + this.reserve()) return false;
       if (!this.ensureExpress(f)) return false;
       this.placeRun(f, CL[0], [this.unlocked('grocer') ? 'grocer' : 'office_l']);
@@ -226,7 +245,7 @@ export class CompetentBot {
       this.note(`sky lobby ${f}`);
       return true;
     }
-    if (f > 11 && this.express.length === 0) return false;
+    if (f > 11 && this.express.length === 0 && !this.careless) return false;
     const t = this.centreFor(f);
     const c = costOf(t) + 6_000;
     if (s.cash < c + this.reserve()) return false;
@@ -458,6 +477,11 @@ export class CompetentBot {
   think(): void {
     const s = this.s;
     if (s.gameOver) return;
+    if (this.careless) {
+      // overbuild: another floor (or wing) whenever there is cash for it, vacancies or not
+      if (!this.buildFloor()) this.buildWing();
+      return;
+    }
     if (this.manageLifts()) return;
     this.manageServices();
     this.manageServiceLifts();
@@ -526,29 +550,50 @@ export interface BotOptions {
   improvements?: boolean;
   /** called after every tick (for instrumentation) */
   onTick?: (sim: SimWithEvents) => void;
+  /** play the careless profile (see CompetentBot.careless) */
+  careless?: boolean;
+}
+
+/** Hourly money watch shared by the runners. */
+class Watch {
+  minCash = Infinity;
+  peakCash = -Infinity;
+  maxDaysInRed = 0;
+  cashAtCharter: Record<number, number> = {};
+  hour(sim: SimWithEvents): void {
+    const s = sim.state;
+    if (s.cash < this.minCash) this.minCash = s.cash;
+    if (s.cash > this.peakCash) this.peakCash = s.cash;
+    if (s.stats.daysInRed > this.maxDaysInRed) this.maxDaysInRed = s.stats.daysInRed;
+  }
 }
 
 export function runCompetent(seed: number, difficulty: Difficulty, days: number, stopAtCharter = 7, force: RoomKind[] | null = null, opts: BotOptions = {}): BotResult {
-  const sim = createSim({ seed, difficulty, name: 'Competent' });
+  const sim = createSim({ seed, difficulty, name: opts.careless ? 'Careless' : 'Competent' });
   const bot = new CompetentBot(sim, force);
+  bot.careless = opts.careless ?? false;
   bot.useServiceLifts = opts.service ?? true;
   bot.useImprovements = opts.improvements ?? true;
   bot.start();
   const charterDays: Record<number, number> = { 1: 0 };
   const samples: DaySample[] = [];
+  const watch = new Watch();
   let moveOuts = 0;
   for (let t = 0; t < days * TICKS_PER_DAY; t++) {
     for (const e of sim.step()) {
-      if (e.type === 'charter') { charterDays[e.level] = dayNo(sim.state.tick); bot.note(`CHARTER ${e.level} ${e.name}`); }
+      if (e.type === 'charter') { charterDays[e.level] = dayNo(sim.state.tick); watch.cashAtCharter[e.level] = sim.state.cash; bot.note(`CHARTER ${e.level} ${e.name}`); }
       if (e.type === 'tenantOut') moveOuts++;
       if (e.type === 'incidentEnd' && (e.kind === 'inspector' || e.kind === 'lantern')) bot.note(`${e.kind}: ${e.outcome}`);
     }
-    if (sim.state.tick % TICKS_PER_HOUR === 0) bot.think();
+    if (sim.state.tick % TICKS_PER_HOUR === 0) { bot.think(); watch.hour(sim); }
     if (opts.onTick) opts.onTick(sim);
     if (sim.state.tick % TICKS_PER_DAY === 6 * TICKS_PER_HOUR) samples.push(sample(sim, moveOuts, bot.top));
     if (sim.state.gameOver || sim.state.charter.level >= stopAtCharter) break;
   }
-  return { kind: 'competent', seed, difficulty, charterDays, samples, gameOver: sim.state.gameOver?.reason ?? null, sim, log: bot.log, spent: bot.spent };
+  return {
+    kind: bot.careless ? 'careless' : 'competent', seed, difficulty, charterDays, samples, gameOver: sim.state.gameOver?.reason ?? null, sim, log: bot.log, spent: bot.spent,
+    minCash: watch.minCash, peakCash: watch.peakCash, maxDaysInRed: watch.maxDaysInRed, cashAtCharter: watch.cashAtCharter,
+  };
 }
 
 export function runNaive(seed: number, difficulty: Difficulty, days: number, fixAfterDay = -1, reserve = 130_000): BotResult {
@@ -557,16 +602,20 @@ export function runNaive(seed: number, difficulty: Difficulty, days: number, fix
   bot.start();
   const charterDays: Record<number, number> = { 1: 0 };
   const samples: DaySample[] = [];
+  const watch = new Watch();
   let moveOuts = 0;
   for (let t = 0; t < days * TICKS_PER_DAY; t++) {
     for (const e of sim.step()) {
-      if (e.type === 'charter') charterDays[e.level] = dayNo(sim.state.tick);
+      if (e.type === 'charter') { charterDays[e.level] = dayNo(sim.state.tick); watch.cashAtCharter[e.level] = sim.state.cash; }
       if (e.type === 'tenantOut') moveOuts++;
     }
     if (fixAfterDay >= 0 && t === fixAfterDay * TICKS_PER_DAY) { bot.fixLifts = true; bot.log.push(`day ${fixAfterDay}: player fixes the lifts`); }
-    if (sim.state.tick % TICKS_PER_HOUR === 0) bot.think();
+    if (sim.state.tick % TICKS_PER_HOUR === 0) { bot.think(); watch.hour(sim); }
     if (sim.state.tick % TICKS_PER_DAY === 6 * TICKS_PER_HOUR) samples.push(sample(sim, moveOuts, bot.top));
     if (sim.state.gameOver) break;
   }
-  return { kind: 'naive', seed, difficulty, charterDays, samples, gameOver: sim.state.gameOver?.reason ?? null, sim, log: bot.log };
+  return {
+    kind: 'naive', seed, difficulty, charterDays, samples, gameOver: sim.state.gameOver?.reason ?? null, sim, log: bot.log,
+    minCash: watch.minCash, peakCash: watch.peakCash, maxDaysInRed: watch.maxDaysInRed, cashAtCharter: watch.cashAtCharter,
+  };
 }

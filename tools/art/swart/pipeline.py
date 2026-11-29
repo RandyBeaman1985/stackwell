@@ -76,7 +76,10 @@ def run(out, opts):
         t0 = time.time()
         sc_dir = os.path.join(out, 'scenery')
         os.makedirs(sc_dir, exist_ok=True)
+        only_sc = [n for n in os.environ.get('SW_SCENERY', '').split(',') if n]
         for name in scenery.NAMES:
+            if only_sc and name not in only_sc:
+                continue
             scenery.render(name, os.path.join(sc_dir, '%s.png' % name))
             print('[scenery] %s' % name, flush=True)
         times['scenery'] = time.time() - t0
@@ -238,6 +241,9 @@ def write_manifest(out):
         'tree.a': 'Broadleaf street tree in a tree grate.', 'tree.b': 'Slim conifer.',
         'bench': 'Park bench, cast-iron ends and timber slats.', 'busstop': 'Bus shelter with a pole sign on the right.',
         'car.a': 'Hatchback, facing right.', 'car.b': 'Saloon, facing right.', 'car.c': 'Delivery van, facing right.',
+        'car.d': 'Taxi (yellow saloon with roof sign), facing right.', 'car.e': 'City bus, facing right.',
+        'car.f': 'Pickup truck with load bed, facing right.', 'car.g': 'Estate wagon, facing right.',
+        'car.h': 'Small city car, facing right.',
     }
     for name, sp in scenery_mod.NAMES.items():
         extra = {}

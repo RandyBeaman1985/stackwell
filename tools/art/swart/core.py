@@ -294,6 +294,55 @@ def cyl(cx, cy, z0, z1, rad, material, verts=20, r=0.0, name='cyl', axis='Z', ra
     return ob
 
 
+def beam_mat(color, strength=3.0, alpha=0.2, power=1.6):
+    """Volumetric-looking light-shaft material for `beam()` cones: emission whose opacity fades
+    along the cone (full at the source end, nothing at the far end, via generated Z) and toward
+    the silhouette edges (|N.I|^power), so the shaft has soft falloff instead of a flat shape."""
+    key = ('BEAM', color, round(strength, 3), round(alpha, 3), power)
+    m = _MAT_CACHE.get(key)
+    if m is not None:
+        return m
+    m = bpy.data.materials.new('beam_' + color.lstrip('#'))
+    nt = m.node_tree
+    nt.nodes.clear()
+    N_ = nt.nodes
+    em = N_.new('ShaderNodeEmission')
+    em.inputs['Color'].default_value = (*hex_rgb(color), 1.0)
+    em.inputs['Strength'].default_value = strength
+    tr = N_.new('ShaderNodeBsdfTransparent')
+    mix_ = N_.new('ShaderNodeMixShader')
+    out = N_.new('ShaderNodeOutputMaterial')
+    geo = N_.new('ShaderNodeNewGeometry')
+    dot = N_.new('ShaderNodeVectorMath'); dot.operation = 'DOT_PRODUCT'
+    ab = N_.new('ShaderNodeMath'); ab.operation = 'ABSOLUTE'
+    pw = N_.new('ShaderNodeMath'); pw.operation = 'POWER'; pw.inputs[1].default_value = power
+    tc = N_.new('ShaderNodeTexCoord')
+    sep = N_.new('ShaderNodeSeparateXYZ')
+    ramp = N_.new('ShaderNodeMapRange')
+    ramp.inputs[1].default_value = 0.0
+    ramp.inputs[2].default_value = 1.0
+    ramp.interpolation_type = 'SMOOTHSTEP'
+    pw2 = N_.new('ShaderNodeMath'); pw2.operation = 'POWER'; pw2.inputs[1].default_value = 1.3
+    mul = N_.new('ShaderNodeMath'); mul.operation = 'MULTIPLY'
+    mul2 = N_.new('ShaderNodeMath'); mul2.operation = 'MULTIPLY'; mul2.inputs[1].default_value = alpha
+    L = nt.links.new
+    L(geo.outputs['Normal'], dot.inputs[0]); L(geo.outputs['Incoming'], dot.inputs[1])
+    L(dot.outputs['Value'], ab.inputs[0]); L(ab.outputs[0], pw.inputs[0])
+    L(tc.outputs['Generated'], sep.inputs[0]); L(sep.outputs['Z'], ramp.inputs[0]); L(ramp.outputs[0], pw2.inputs[0])
+    L(pw.outputs[0], mul.inputs[0]); L(pw2.outputs[0], mul.inputs[1])
+    L(mul.outputs[0], mul2.inputs[0])
+    L(mul2.outputs[0], mix_.inputs[0])
+    L(tr.outputs[0], mix_.inputs[1]); L(em.outputs[0], mix_.inputs[2])
+    L(mix_.outputs[0], out.inputs[0])
+    try:
+        m.surface_render_method = 'BLENDED'
+    except Exception:
+        pass
+    m.diffuse_color = (*hex_rgb(color), 0.2)
+    _MAT_CACHE[key] = m
+    return m
+
+
 def beam(xa, za, xb, zb, y, r_a, r_b, material, verts=20):
     """Light-shaft cone from the point (xa, za) (radius r_a) to (xb, zb) (radius r_b) at depth y.
     Casts no shadows; use with a low-alpha emissive material."""

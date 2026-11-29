@@ -92,8 +92,8 @@ what was charged (negative = refund); `id` is the new room/shaft id where releva
 | `rename {target: 'room'/'shaft'/'tower', id, name}` | ≤ 40 chars. |
 | `setPolicy {policy, value}` | `quietHours` (less noise, late venues close at 22:00), `staffOvertime` (cleaners 24 h, +upkeep), `lobbyMusic` (softer wait penalty in the lobby, +upkeep). |
 | `refitRooms {roomIds[]}` | Late game. Takes every listed room up one refurbishment tier (0..3) and charges the sum; all-or-nothing. Tier 1/2/3 unlock with charter 3/4/5 and cost 35% / 90% / 200% of the room's build cost. Each tier: +4 satisfaction, +6% rent / nightly rate / prices, and a bigger room (venues and hotel rooms seat 12% more; offices from tier 2 hold 12% more workers). Rentable, hotel and commercial rooms only (not parking bays). Not undoable. |
-| `upgradeShaft {shaftId, part: 'drive' \| 'cabin'}` | Late game. `drive`: cars 20% faster; `cabin`: cars carry 20% more riders. Three levels each (charter 3/4/5), priced per car: 1.0× / 2.0× / 3.5× the car price × cars in the shaft. Each level adds 15% to the shaft's weekly upkeep. Not undoable. |
-| `commission {project}` | Late game. One-off civic project, `'lobbyMural'` (charter 3, 600k, reputation +2), `'atriumFountain'` (4, 2.5M, rep +3 and everyone feels a little better each hour), `'lightSculpture'` (5, 7M, rep +4, 8% more visitors), `'skyTelescope'` (5, 18M, rep +5, 10% more visitors, a little calm). Stored in `state.commissions`. Not undoable. |
+| `upgradeShaft {shaftId, part: 'drive' \| 'cabin'}` | Late game. `drive`: cars 20% faster; `cabin`: cars carry 20% more riders. Three levels each (charter 3/4/5), priced per car: 1.5× / 3.0× / 5.0× the car price × cars in the shaft. Each level adds 15% to the shaft's weekly upkeep. Not undoable. |
+| `commission {project}` | Late game. One-off civic project, `'lobbyMural'` (charter 3, 800k, reputation +2), `'atriumFountain'` (4, 3.5M, rep +3 and everyone feels a little better each hour), `'lightSculpture'` (5, 10M, rep +4, 8% more visitors), `'skyTelescope'` (5, 25M, rep +5, 10% more visitors, a little calm). Stored in `state.commissions`. Not undoable. |
 | `tutorialFlag {flag, value}` | Stored in `state.tutorial`. |
 | `cheat {cheat, amount?, incident?}` | Debug games only (`createSim({debug: true})`): `money`, `charter`, `fillTenants`, `incident`, `crowd`. |
 
@@ -182,10 +182,14 @@ family (art accent), description (tooltip text), zone, capacity, price, upkeep, 
   night, dirt, incidents, full or closed venues and failed routes; rises with gardens, good venues,
   quick trips and time.
 - **Satisfaction** (hourly, smoothed) per rentable/hotel/shop room; tenants review on Monday after
-  rent: below the rent level's threshold they give notice, and leave the next Monday (or at once if
-  far below or unreachable). Vacant reachable rooms attract tenants 08:00–20:00.
+  rent: below the rent level's threshold (budget 36 / fair 48 / premium 58 / luxe 68) they give notice, and leave
+  the next Monday (or at once if far below or unreachable). Lift service is the heaviest part for offices (40%) and
+  homes (25%). Every unhappy move-out costs 1 reputation. Vacant reachable rooms attract tenants 08:00–20:00, at a
+  rate that falls off sharply when the room would score below its rent level's threshold (judged with the tower's
+  current mood, capped at 65).
 - **Economy**: rent accrues daily, settles Monday 06:00 with weekly upkeep (lift cars, staffed
-  rooms, and 8% maintenance on rentable rooms). Hotel nights, sales, gym, tickets, parking and clinic
+  rooms, and maintenance on rentable rooms: 12% of the listed rent while let, 55% while vacant, × (1 + floor / 12),
+  pro rata for rooms built during the week; see `maintenanceOf`). Hotel nights, sales, gym, tickets, parking and clinic
   income are booked per visit. Cash < 0 at 7 consecutive day ends = game over (never on Relaxed).
 - **Incidents**: kitchen fires spread along a floor until a guard arrives; outages hit built floors
   above 2 or below B1 that no plant room covers; lift breakdowns evacuate the car; burst pipes close a
@@ -252,11 +256,14 @@ now a graded, legible challenge rather than a single mood threshold.
 
 ## Late-game spending
 
-Rent outruns everything left to build from about week 18, so three optional, charter-gated money decisions
-exist (none of them is needed to progress; tier 1 and level 1 only unlock at charter 3):
+Once the tower is built out (about week 21, around charter 6) rent outruns everything left to build, so three
+optional, charter-gated money decisions exist (none of them is needed to progress; tier 1 and level 1 only unlock at
+charter 3). Since the 2026-11 economy pass they add up to about $140M for a full tower against roughly $4.5M a week of
+operating profit, so they stay a choice for months of game time (see Balance notes):
 
 - **Refits** (`refitRooms`, `query.refit`): tier 0..3 on rentable, hotel and commercial rooms. Satisfaction +4 per tier
-  (the room can hold a Premium / Luxe rent), income +6% per tier, bigger rooms. `Room.tier` (absent = 0).
+  (the room can hold a Premium / Luxe rent), income +6% per tier, bigger rooms. `Room.tier` (absent = 0). A refitted
+  rentable room's maintenance follows its listed rent, so it rises by the same 6% per tier.
 - **Lift modernisation** (`upgradeShaft`): `Shaft.drive` / `Shaft.cabin` 0..3 (absent = 0). Speed and rider capacity are read
   through `liftSpecOf` everywhere (dispatch, queues, route estimates, `shaftReport().cars[].capacity`); weekly upkeep +15% per level.
 - **Commissions** (`commission`): `state.commissions: CommissionId[]`. Reputation target bonus, visitor draw and a little hourly calm.
@@ -333,7 +340,7 @@ noise map, rooms-by-kind) are rebuilt from state after load or on change and nev
   guest-lift boarding, so they use the staff lift when it connects their floors (and still use guest lifts
   when it does not). Guests can never board a service lift.
 - **Tight difficulty**: start cash 700k (was 500k), weekly upkeep × 1.45 (new `UPKEEP_MULT`), plus the existing
-  demand ×0.9, mood sensitivity ×1.2, incidents ×1.5.
+  demand ×0.9, mood sensitivity ×1.2, incidents ×1.5. **Relaxed** pays upkeep × 0.75 (since the 2026-11 economy pass).
 - **Room numbers** (all *tune*): studio office 5 workers, open-plan 12, apartment 1–4 residents,
   penthouse 1–4, guest room 1–2 guests, suite 1–3, hall 400 seats with shows Wednesday–Sunday.
 - **Rent** accrues daily and is paid on Monday 06:00 (so a tenant who leaves mid-week still pays
@@ -342,7 +349,93 @@ noise map, rooms-by-kind) are rebuilt from state after load or on change and nev
 ## Balance notes
 
 Tuned with the headless bots in `tests/sim/bot/` (`npm run balance`; the quick checks run in `npm test`).
-Bots play only through `apply`/`query`. All numbers below are from the final code, Standard unless stated.
+Bots play only through `apply`/`query`. Standard unless stated.
+
+### Economy pass (2026-11): careless towers can fail, late cash stays a decision
+
+Before this pass a careless tower could not lose: rentable rooms paid for themselves in about three weeks, maintenance
+was 8% of rent whether a room was let or empty, and tenants put up with lift waits of over an hour (satisfaction
+stayed above the Fair line at mood ~22 and zero lift service). The naive bot never went bankrupt and a finished tower
+earned $9-10M a week with nothing left to buy by about day 200.
+
+**What changed** (no state shape, command, event or query shape changed; `SAVE_VERSION` is still 2 and old saves load
+as they are, they simply pay the new upkeep from their next rent day):
+
+| Knob | Where | Old | New |
+|---|---|---|---|
+| Maintenance, let rentable room | `MAINTENANCE_RATE` | 8% of base rent | 12% of *listed* rent (rent level × refit tier) |
+| Maintenance, vacant rentable room | `MAINTENANCE_VACANT_RATE` (new) | 8% | 55% of listed rent |
+| Maintenance rises with height | `MAINTENANCE_PER_FLOOR` (new) | — | × (1 + floor / 12): floor 12 ×2, floor 30 ×3.5, floor 60 ×6 |
+| Rooms built mid-week | `maintenanceOf` | full week | pro rata for the days they have stood |
+| Notice thresholds budget / fair / premium / luxe | `RENT_THRESHOLD` | 30 / 40 / 52 / 62 | 36 / 48 / 58 / 68 |
+| Office satisfaction weights (mood, noise, amenities, rent, service, clean) | `satWeights` | .25 .10 .17 .13 .30 .05 | .23 .10 .12 .10 **.40** .05 |
+| Home satisfaction weights | `satWeights` | .25 .20 .20 .12 .18 .05 | .23 .18 .17 .12 **.25** .05 |
+| "Rent vs quality" mix (mood, amenities, service, noise) | `computeParts` | .35 .25 .25 .15 | .30 .20 .35 .15 |
+| Move-in fit | `attractTenants` | (predicted − 25) / 45 in 0.15..1.4, predicted with mood 65 | (predicted − threshold + 6) / 30 in 0.03..1.4, predicted with min(65, tower mood + 5) |
+| Reputation per unhappy move-out | `REPUTATION_PER_MOVE_OUT` (new) | 0 | −1 |
+| Lift upkeep per car, local / express / service | `ROOM_DEFS` | 1.2k / 2.5k / 0.8k | 1.8k / 3.8k / 1.2k |
+| Staffed room upkeep (escalator, guest room/suite, linen, café, diner, shop, grocer, gym, garden, hall, security, clinic, plant, recycling, tram, Beacon) | `ROOM_DEFS` | 600, 150/300, 2.4k, 1.8k, 4k, 2.6k, 4.5k, 4k, 600, 18k, 3k, 5.5k, 2k, 2k, 12k, 8k | 750, 200/400, 3k, 2.2k, 5k, 3.2k, 5.6k, 5k, 750, 22k, 3.8k, 6.8k, 2.5k, 2.5k, 15k, 10k |
+| Lift modernisation price (× car price × cars) | `LIFT_UPGRADE_FRAC` | 1.0 / 2.0 / 3.5 | 1.5 / 3.0 / 5.0 |
+| Commissions mural / fountain / sculpture / telescope | `COMMISSIONS` | 0.6 / 2.5 / 7 / 18M | 0.8 / 3.5 / 10 / 25M |
+| Relaxed upkeep multiplier | `UPKEEP_MULT` | 1 | 0.75 |
+
+Unchanged on purpose: start cash (800k Standard), every build price and rent, the refit prices and steps (the
+improvements panel quotes 35% / 90% / 200% and +6%), Tight's ×1.45 upkeep, mood and lift rules. The tutorial opening
+(lobby, lift, studio offices, café) costs what it did and the competent bot still reaches charter 2 on day 7-9.
+
+**Bot profiles** (`tests/sim/bot/matrix.ts`, 8 seeds each, run in parallel child processes by `npm run balance`):
+`competent` (CompetentBot), `hoarder` (the same bot, never buys improvements: shows how fast idle cash piles up),
+`careless` (`CompetentBot.careless`: same layouts and charter box-ticking, but builds a floor whenever it can pay for
+one, on a single 2-car local lift stretched to floor 19, with no café, gardens, basement shops, extra cars, service
+lifts, rent or policy changes), `naive` (NaiveBot: studio offices on one one-car lift). Ad hoc:
+`MATRIX=competent:standard:200,careless:tight:100 SEEDS=1-8 npx vitest run tests/sim/bot/balance.test.ts -t "ad hoc" --silent=false`.
+
+**Before → after** (8 seeds each; days are game days; ranges are min-max over seeds):
+
+| Profile, difficulty (days run) | Bankrupt | Reached ch3 / ch4 / ch6 | Charter 4 day | Cash at charter 5 | Cash at end | Op. profit / week at end | Improvements bought |
+|---|---|---|---|---|---|---|---|
+| competent, Standard (200) | 0 → 0 | 8/8/8 → 8/8/8 | 73-77 → 84-85 | 0.7-2.2M → 2.0-2.3M | 8.1-10.8M → 7.1-8.5M | 9.1-10.1M → 4.5-4.9M | 91-104M → 33-34M |
+| hoarder, Standard (200) | 0 → 0 | 8/8/8 → 8/8/8 | 73-77 → 84-85 | same as competent | **83-93M → 39-41M** | 6.4-7.0M → 4.1-4.5M | — |
+| careless, Standard (100) | 0 → 0 | **8**/0/0 → **0**/0/0 | — | — | 5.8-6.3M → −61k-90k | 1.3-1.4M → −16k-253k | — |
+| naive, Standard (100) | **0 → 8** (day 42-49) | 0/0/0 → 0/0/0 | — | — | 1.9-2.3M → bankrupt | ~0.2M → — | — |
+| competent, Tight (200) | 0 → 0 | 8/8/8 → 8/8/**0** (ch5 day 148-151) | 85 → 106-113 | 1.2-2.1M → 3.6-3.9M | 6.9-7.2M → 6.9-7.2M | 8.5-8.9M → 2.2-2.3M | 73-77M → 7-8M |
+| careless, Tight (100) | **0 → 8** (day 84-98) | 8/0/0 → 0/0/0 | — | — | 2.8-4.0M → bankrupt | — | — |
+| naive, Tight (100) | 0 → 8 (day 49) | 0/0/0 | — | — | — | — | — |
+| competent, Relaxed (160) | 0 → 0 | 8/8/8 → 8/8/8 | 58-60 → 64-66 | 0.7-1.0M → 1.2-1.5M | 5.2-5.6M → 5.3-6.4M | 8.3-9.2M → 5.2-5.6M | 61-66M → 31-34M |
+| careless, Relaxed (100) | 0 → 0 | 8/0/0 → 8/0/0 | — | — | — | — | — |
+
+Reading it:
+
+- **Careless building fails.** On Standard the careless tower stalls at 640-760 population (charter 3 needs 900) with its
+  cash at zero and some red days by day 100; on Tight it goes bankrupt in every seed. Its upper floors churn: tenants
+  give notice over hour-long lift waits, each unhappy move-out costs reputation, vacant rooms cost 55% of their rent
+  (× height) to keep, and new tenants avoid rooms that would fail their rent level's threshold. The naive tower goes
+  bankrupt on Standard and Tight in every seed. Before, both made money while their tenants fumed.
+- **Competent play is pressured, not punished.** Charter 2 still lands on day 7-9; charters 3-6 come 6-35 days later
+  than before (charter 4 day 84-85, charter 6 day 132-153). The bot never ends a day in the red; its lowest cash is
+  $27k-42k between rent days early on (it was $31k-62k before). Mood 74-75.
+- **Late cash stays a decision.** Operating profit of a finished tower roughly halves ($4.5-4.9M a week, was $9-10M),
+  maintenance makes high floors and luxe rents cost more to run, and the sinks grew (lift upgrades ×1.5, commissions
+  ×1.4: about $140M for a full tower). By day 200 the competent bot has bought $33-34M of improvements and has most of
+  the list still ahead of it; before, it had bought nearly everything ($91-104M) and was banking $9M+ a week. A tower
+  that never spends holds $39-41M on day 200, against $83-93M before.
+- **Difficulty spread.** Relaxed (upkeep × 0.75, never bankrupt) stays forgiving: the careless bot still reaches
+  Mid-Rise and the competent bot is ~20 days ahead of Standard. Tight is now clearly tighter (before, the competent bot
+  finished Tight only ~10 days behind Standard): charter 4 on day 106-113, charter 5 on day 148-151, no red days.
+- **Very late game** (competent, seed 1, 280 days): $13.0M cash on day 280 and still buying (was $101M); charter 6 on
+  day 153 with a gold Lantern Night (89).
+- **Mixed still beats single-room towers** (day 120, seed 3, operating profit a week): mixed $2.96M (charter 5), studio
+  offices only $0.88M (charter 4), apartments only $1.79M (charter 3), shops only $0.25M (charter 3).
+- **Bad lifts are still recoverable.** The naive bot that gets five more cars and a café on day 28 is back to $778k
+  and full occupancy by week 8; left alone it is bankrupt on day 42.
+- Assertions on all of this live in `balance matrix (8 seeds per profile)` in `tests/sim/bot/balance.test.ts`.
+- Main economy knobs now: `src/sim/constants.ts` (`MAINTENANCE_RATE`, `MAINTENANCE_VACANT_RATE`, `MAINTENANCE_PER_FLOOR`,
+  `RENT_THRESHOLD`, `REPUTATION_PER_MOVE_OUT`, `UPKEEP_MULT`), `src/sim/economy.ts` (`maintenanceOf`),
+  `src/sim/tenancy.ts` (`satWeights`, `computeParts`, `attractTenants`), `src/sim/rooms.ts` (upkeep, lift upgrade and
+  commission prices). `DIAG=1 DAYS=200 npx vitest run tests/sim/bot/diag.test.ts --silent=false` prints the books, the
+  satisfaction parts and the improvement backlog of one game (`CARELESS=1` for the careless profile).
+
+### Earlier tuning (before the 2026-11 economy pass; numbers below are from the old economy)
 
 **Competent bot, seeds 1 / 2 / 3, charter days** (now also builds service lifts per 12-floor zone, buys luxe
 rent where satisfaction allows, and from charter 3 spends surplus on commissions, lift upgrades and refits):

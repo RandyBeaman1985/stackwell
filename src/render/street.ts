@@ -44,7 +44,7 @@ interface CarSlot {
 
 interface WalkSlot { spr: Sprite; slot: number; depth: number }
 
-const CAR_NAMES: SceneryName[] = ['car.a', 'car.b', 'car.c'];
+const CAR_NAMES: SceneryName[] = ['car.a', 'car.b', 'car.c', 'car.d', 'car.e', 'car.f', 'car.g', 'car.h'];
 /** gentle paint variety on top of the three sprites (multiplied, so close to white) */
 const CAR_TINTS = [0xffffff, 0xffffff, 0xffd8c4, 0xd4e4ff, 0xe4ffd8, 0xf2d8ff, 0xfff0b8];
 
@@ -228,7 +228,7 @@ export class StreetView {
         if (c.lane === 1 && c.slot < 4 && slotEnabled(c.slot, 1, 0.75)) {
           o.x = this.spots[(c.slot * 2 + 1) % this.spots.length]!;
           o.dir = c.slot % 2 ? 1 : -1;
-          o.y = 2; o.variant = c.slot % 3; o.parked = true; o.braking = false; o.moving = false;
+          o.y = 2; o.variant = [0, 1, 2, 3, 5, 6, 7][c.slot % 7]!; // no parked bus o.parked = true; o.braking = false; o.moving = false;
           alive = true;
         }
       } else if (slotEnabled(c.slot, c.lane, density) && carAt(o, c.lane, c.slot, t, this.span, this.spots, 0.3)) alive = true;
@@ -239,7 +239,7 @@ export class StreetView {
         continue;
       }
       if (o.variant !== c.variant) { c.variant = o.variant; c.spr.texture = this.tex.scenery(CAR_NAMES[o.variant]!); }
-      c.spr.tint = CAR_TINTS[(c.slot * 3 + c.lane + Math.floor((t + c.slot * 7) / CAR_PERIOD)) % CAR_TINTS.length]!;
+      c.spr.tint = o.variant > 2 ? 0xffffff : CAR_TINTS[(c.slot * 3 + c.lane + Math.floor((t + c.slot * 7) / CAR_PERIOD)) % CAR_TINTS.length]!;
       const ny = Math.min(1, o.y);
       const yBase = o.y <= 1 ? g.laneFar + (g.laneNear - g.laneFar) * o.y : g.laneNear + (g.laneKerb - g.laneNear) * (o.y - 1);
       const sc = (0.86 + 0.14 * ny) * 1.06;

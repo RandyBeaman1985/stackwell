@@ -58,19 +58,25 @@ export const VISITOR_GIVE_UP = 60;
 export const START_CASH: Record<Difficulty, number> = { relaxed: 1_200_000, standard: 800_000, tight: 700_000 };
 export const RENT_MULT: Record<RentLevel, number> = { budget: 0.8, fair: 1, premium: 1.25, luxe: 1.6 };
 /** satisfaction a tenant needs to stay at each rent level */
-export const RENT_THRESHOLD: Record<RentLevel, number> = { budget: 30, fair: 40, premium: 52, luxe: 62 };
+export const RENT_THRESHOLD: Record<RentLevel, number> = { budget: 36, fair: 48, premium: 58, luxe: 68 };
+/** reputation lost each time a tenant moves out unhappy (or because nobody could reach them) */
+export const REPUTATION_PER_MOVE_OUT = 1;
 /** move-in attractiveness multiplier */
 export const RENT_APPEAL: Record<RentLevel, number> = { budget: 1.35, fair: 1, premium: 0.7, luxe: 0.45 };
 export const DEMOLISH_REFUND = 0.4;
-/** weekly maintenance on rentable rooms, as a share of their base rent (let or vacant) */
-export const MAINTENANCE_RATE = 0.08;
+/** weekly maintenance on a let rentable room, as a share of its listed rent (the tenant's service charge covers the rest) */
+export const MAINTENANCE_RATE = 0.12;
+/** weekly maintenance on a vacant rentable room, as a share of its listed rent: empty space costs its full running costs */
+export const MAINTENANCE_VACANT_RATE = 0.55;
+/** maintenance rises this share per floor above the street: tall towers cost more to run */
+export const MAINTENANCE_PER_FLOOR = 1 / 12;
 /** undo is allowed for builds made within this many ticks */
 export const UNDO_WINDOW = TICKS_PER_DAY;
 export const UNDO_LIMIT = 50;
 export const BANKRUPTCY_DAYS = 7;
 
-/** weekly upkeep and maintenance multiplier: a Tight tower runs on thinner margins */
-export const UPKEEP_MULT: Record<Difficulty, number> = { relaxed: 1, standard: 1, tight: 1.45 };
+/** weekly upkeep and maintenance multiplier: a Tight tower runs on thinner margins, a Relaxed one on fatter */
+export const UPKEEP_MULT: Record<Difficulty, number> = { relaxed: 0.75, standard: 1, tight: 1.45 };
 export const INCIDENT_MULT: Record<Difficulty, number> = { relaxed: 0.5, standard: 1, tight: 1.5 };
 export const MOOD_SENSITIVITY: Record<Difficulty, number> = { relaxed: 0.75, standard: 1, tight: 1.2 };
 export const DEMAND_MULT: Record<Difficulty, number> = { relaxed: 1.15, standard: 1, tight: 0.9 };
