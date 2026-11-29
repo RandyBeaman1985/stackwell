@@ -115,8 +115,10 @@ export function createPalette(ctx: UICtx): PaletteApi {
       b.addEventListener('click', () => {
         const cur = cardInfo(info.id);
         if (cur.locked) { ctx.toast(`${info.name} unlocks at charter ${cur.charter}: ${ctx.charterName(cur.charter)}.`, 'info'); return; }
+        // a card always arms its room (clicking the armed card again keeps it: Esc, right-click or Inspect drop the tool)
         const t = view().tool;
-        app.setView({ tool: t.kind === 'build' && t.id === info.id ? { kind: 'inspect' } : { kind: 'build', id: info.id }, ghost: null });
+        if (t.kind === 'build' && t.id === info.id) return;
+        app.setView({ tool: { kind: 'build', id: info.id }, ghost: null });
       });
       tip(b, () => tooltipFor(cardInfo(info.id)));
       cards.set(info.id, b);
@@ -212,8 +214,8 @@ export function createPalette(ctx: UICtx): PaletteApi {
     rentRow.hidden = t.kind !== 'rent';
     for (const b of rentBtns) { const on = b.dataset['rent'] === app.view.rentBrush; setAttr(b, 'aria-checked', String(on)); toggleClass(b, 'on', on); }
     let line = 'Tool: Inspect. Click anything in the tower.';
-    if (t.kind === 'build') line = `Building: ${ROOM_DEFS[t.id].name}. Click to place, drag for a run, Esc to stop.`;
-    else if (t.kind === 'demolish') line = 'Tool: Demolish. Click a room or lift to remove it.';
+    if (t.kind === 'build') line = `Building: ${ROOM_DEFS[t.id].name}. Click to place, drag for a run. Esc or right-click to stop.`;
+    else if (t.kind === 'demolish') line = 'Tool: Demolish. Click a room or lift (or drag across several) to remove it.';
     else if (t.kind === 'rent') line = `Tool: Rent brush (${RENT_LABEL[app.view.rentBrush]}). Click rooms to set their rent.`;
     else if (t.kind === 'eyedropper') line = 'Tool: Eyedropper. Click a room to build more of it.';
     setText(toolLine, line);

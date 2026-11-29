@@ -1,5 +1,5 @@
 // Hover, selection, follow marker, build ghosts and tool highlights (redrawn every frame; few primitives).
-import { Container, Graphics, Rectangle, Sprite, Texture } from 'pixi.js';
+import { Container, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js';
 import type { BuildableId, ShaftKind } from '../sim';
 import { ROOM_DEFS, isShaftKind } from '../sim';
 import { FLOOR_PX, TILE_PX, cellBottom, cellTop } from './geom';
@@ -17,6 +17,9 @@ export interface Highlight extends Box { color: number; alpha?: number; stroke?:
 const OK = 0x3ddc84;
 const BAD = 0xff4d6d;
 
+/** Tag scale so the ghost label stays ~13 screen px tall at any zoom. */
+export const ghostLabelScale = (zoom: number): number => Math.min(8, Math.max(0.6, 13 / (24 * Math.max(zoom, 0.02))));
+
 export class CursorView {
   readonly layer = new Container();
   private g = new Graphics();
@@ -29,11 +32,60 @@ export class CursorView {
   followMarker: { x: number; y: number; h: number } | null = null;
   /** shaft end handles shown while hovering a lift's top/bottom in build mode */
   handles: { x: number; y: number; w: number; dir: 1 | -1 }[] = [];
+  /**
+   * Tag above the build ghost: the price when it fits, the reason in red when it does not.
+   * `x` is the centre and `y` the top edge of the ghost, in world px.
+   */
+  label: { text: string; ok: boolean; x: number; y: number; below?: number } | null = null;
+  /** visible world rect (set by the input controller each frame): the label is kept inside it */
+  viewRect: { x0: number; x1: number; y0: number; y1: number } | null = null;
 
   private crops = new Map<string, Texture>();
+  private labelText: Text;
+  private labelBg = new Graphics();
+  private lastLabel = '';
 
   constructor(private tex: Textures) {
-    this.layer.addChild(this.ghostLayer, this.g);
+    this.labelText = new Text({
+      text: '',
+      style: { fontFamily: 'system-ui, -apple-system, sans-serif', fontSize: 24, fontWeight: '700', fill: 0xffffff },
+    });
+    this.labelText.anchor.set(0.5, 1);
+    this.layer.addChild(this.ghostLayer, this.g, this.labelBg, this.labelText);
+  }
+
+  /** Shown label text (tests). */
+  get labelShown(): string { return this.labelText.visible ? this.labelText.text : ''; }
+
+  private drawLabel(zoom: number): void {
+    const l = this.label;
+    const on = !!l && l.text.length > 0;
+    this.labelText.visible = on;
+    this.labelBg.visible = on;
+    if (!on || !l) { this.labelBg.clear(); return; }
+    const text = l.text.length > 90 ? `${l.text.slice(0, 88)}…` : l.text;
+    if (text !== this.lastLabel) { this.lastLabel = text; this.labelText.text = text; }
+    const sc = ghostLabelScale(zoom);
+    this.labelText.scale.set(sc);
+    const gap = 8 * sc;
+    const tw = this.labelText.width + 20 * sc;
+    const th = this.labelText.height + 8 * sc;
+    // above the ghost, or under it (l.below = its bottom edge) where the tutorial label already sits above
+    let x = l.x;
+    let top = l.below !== undefined ? l.below + gap : l.y - gap - th;
+    // keep the whole tag on screen: a tall lift or a long run can reach past the edges of the view
+    const v = this.viewRect;
+    if (v) {
+      const m = 6 * sc;
+      x = Math.min(v.x1 - tw / 2 - m, Math.max(v.x0 + tw / 2 + m, x));
+      top = Math.min(v.y1 - th - m, Math.max(v.y0 + m, top));
+    }
+    this.labelText.position.set(x, top + th - 4 * sc);
+    const col = l.ok ? OK : BAD;
+    this.labelBg.clear();
+    this.labelBg.roundRect(x - tw / 2, top, tw, th, Math.min(th / 2, 10 * sc))
+      .fill({ color: l.ok ? 0x13261c : 0x3a0f1a, alpha: 0.9 })
+      .stroke({ width: 2 * sc, color: col, alpha: 0.95 });
   }
 
   /** Left part of a texture, `wTiles` wide (the last concourse piece of a run that is not a multiple of 4). */
@@ -153,6 +205,7 @@ export class CursorView {
       }
     }
     for (let i = n; i < this.ghostSprites.length; i++) this.ghostSprites[i]!.visible = false;
+    this.drawLabel(zoom);
   }
 
   clear(): void {
@@ -162,7 +215,10 @@ export class CursorView {
     this.selection = null;
     this.followMarker = null;
     this.handles = [];
+    this.label = null;
     this.g.clear();
+    this.labelBg.clear();
+    this.labelText.visible = false;
     for (const s of this.ghostSprites) s.visible = false;
   }
 

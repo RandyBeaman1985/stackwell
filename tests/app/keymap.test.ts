@@ -124,7 +124,6 @@ describe('key handler (DOM)', () => {
     const h = createKeyHandler({ app, ui: () => ui }, target);
     const input = document.createElement('input');
     target.appendChild(input);
-    const fire = (el: Element, k: string, extra: KeyboardEventInit = {}) => { const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...extra }); el.dispatchEvent(e); return e; };
     fire(input, ' ');
     expect(view['paused']).toBe(false);
     fire(input, 'Escape');
@@ -133,11 +132,68 @@ describe('key handler (DOM)', () => {
     target.appendChild(btn);
     expect(fire(btn, ' ').defaultPrevented).toBe(false);
     expect(view['paused']).toBe(false);
-    const e = fire(target, ' ');
+    const e = fire(target, ' ', { code: 'Space' });
     expect(e.defaultPrevented).toBe(true);
+    expect(view['paused']).toBe(false); // the pause key acts when it comes back up (holding it pans)
+    fireUp(target, ' ', { code: 'Space' });
     expect(view['paused']).toBe(true);
     h.dispose();
-    fire(target, ' ');
+    fire(target, ' ', { code: 'Space' });
+    fireUp(target, ' ', { code: 'Space' });
     expect(view['paused']).toBe(true);
   });
+
+  it('Space: a tap pauses; held + a pointer drag pans and does not pause; losing focus never pauses', () => {
+    const { app, ui, view } = fakeApp();
+    const target = document.createElement('div');
+    const h = createKeyHandler({ app, ui: () => ui }, target);
+    fire(target, ' ', { code: 'Space' });
+    expect(view['panHold']).toBe('held');
+    fire(target, ' ', { code: 'Space', repeat: true }); // auto-repeat while held changes nothing
+    expect(view['panHold']).toBe('held');
+    view['panHold'] = 'used'; // the renderer panned while the key was down
+    fireUp(target, ' ', { code: 'Space' });
+    expect(view['paused']).toBe(false);
+    expect(view['panHold']).toBeNull();
+    // a plain tap
+    fire(target, ' ', { code: 'Space' });
+    fireUp(target, ' ', { code: 'Space' });
+    expect(view['paused']).toBe(true);
+    // held, then the window loses focus: no pause, hold cleared
+    fire(target, ' ', { code: 'Space' });
+    window.dispatchEvent(new Event('blur'));
+    expect(view['panHold']).toBeNull();
+    fireUp(target, ' ', { code: 'Space' });
+    expect(view['paused']).toBe(true);
+    // a rebound pause key gets the same two jobs
+    h.setMap({ ...DEFAULT_KEYMAP, p: 'pause' });
+    fire(target, 'p', { code: 'KeyP' });
+    expect(view['panHold']).toBe('held');
+    fireUp(target, 'p', { code: 'KeyP' });
+    expect(view['paused']).toBe(false);
+    h.dispose();
+  });
+
+  it('zoom and fit keys ask the renderer through a camera event, and zoom keys repeat while held', () => {
+    const { app, ui } = fakeApp();
+    const emitted: unknown[] = [];
+    (app as unknown as { emit: (e: unknown) => void }).emit = (e) => emitted.push(e);
+    const target = document.createElement('div');
+    const h = createKeyHandler({ app, ui: () => ui }, target);
+    fire(target, '=', { code: 'Equal' });
+    fire(target, '=', { code: 'Equal', repeat: true });
+    fire(target, '+', { code: 'Equal', shiftKey: true });
+    fire(target, '-', { code: 'Minus' });
+    fire(target, 'Home', { code: 'Home' });
+    fire(target, 'h', { code: 'KeyH' });
+    fire(target, 'h', { code: 'KeyH', repeat: true }); // fit does not repeat
+    expect(emitted).toEqual([
+      { type: 'camera', op: 'zoomIn' }, { type: 'camera', op: 'zoomIn' }, { type: 'camera', op: 'zoomIn' },
+      { type: 'camera', op: 'zoomOut' }, { type: 'camera', op: 'fit' }, { type: 'camera', op: 'fit' },
+    ]);
+    h.dispose();
+  });
 });
+
+const fire = (el: EventTarget, k: string, extra: KeyboardEventInit = {}) => { const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...extra }); el.dispatchEvent(e); return e; };
+const fireUp = (el: EventTarget, k: string, extra: KeyboardEventInit = {}) => { const e = new KeyboardEvent('keyup', { key: k, bubbles: true, cancelable: true, ...extra }); el.dispatchEvent(e); return e; };

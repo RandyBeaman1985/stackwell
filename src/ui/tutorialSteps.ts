@@ -35,6 +35,9 @@ export const FLAG_SKIPPED = 'tut.skipped';
 export const FLAG_MORE = 'tut.more';
 export const stepFlag = (id: string): string => `tut.done.${id}`;
 
+/** Width of the lobby the first step outlines. */
+export const LOBBY_W = 26;
+
 const count = (sim: Sim, ...kinds: string[]): number => sim.state.rooms.filter((r) => kinds.includes(r.kind)).length;
 
 
@@ -89,48 +92,51 @@ function besideLift(sim: Sim, kind: BuildableId, floor: number, n: number, label
 export const STEPS: TutorialStep[] = [
   {
     id: 'lobby', focusFloor: 0, title: 'Lay the lobby',
-    text: 'Everyone enters at street level. Pick Concourse in the Transit tab, then drag along the ground floor to lay a lobby at least 8 tiles wide.',
+    text: 'Everyone enters at street level. Concourse is already in your hand: press inside the glowing outline and drag along the ground floor to lay a lobby at least 8 tiles wide (a click lays the whole outline). To look around, scroll with two fingers or right-drag; pinch or the mouse wheel zooms.',
     build: ['concourse'],
     guide: ({ sim }) => {
       const l = lobby(sim);
       const have = l ? l.x1 - l.x0 : 0;
-      return l ? { floor: 0, x: l.x1, w: Math.max(4, 12 - have), h: 1, label: 'Keep dragging: widen the lobby' } : { floor: 0, x: 54, w: 12, h: 1, label: 'Drag a lobby along here' };
+      // 26 tiles: wide enough that the lift in the middle still leaves room for two offices on either side
+      return l ? { floor: 0, x: l.x1, w: Math.max(4, LOBBY_W - have), h: 1, label: 'Keep dragging: widen the lobby' } : { floor: 0, x: 60 - LOBBY_W / 2, w: LOBBY_W, h: 1, label: 'Drag a lobby along here (or click it)' };
     },
     check: ({ sim }) => sim.state.rooms.filter((r) => r.kind === 'concourse' && r.floor === 0).reduce((a, r) => a + r.w, 0) >= 8,
   },
   {
     id: 'connect', focusFloor: 2, title: 'Connect the floors',
-    text: 'People will climb at most three flights of stairs. Place a Local lift on the lobby and drag it up a few floors: it carves its own doorway. In this game, the lifts are the game.',
+    text: 'People will climb at most three flights of stairs. A Local lift is in your hand: press on the lobby inside the outline and drag up a few floors (a click builds the outlined height). It carves its own doorway. In this game, the lifts are the game.',
     build: ['lift_local', 'stairs'],
     guide: ({ sim }) => liftGuide(sim),
     check: ({ sim }) => sim.state.shafts.length > 0 || count(sim, 'stairs', 'escalator') > 0,
   },
   {
     id: 'offices', focusFloor: 1.5, title: 'Open for business',
-    text: 'Build two Studio offices from the Work tab on floor 1 or higher, beside your lift. A green ghost means it fits; a red ghost tells you exactly why not.',
+    text: 'Studio offices are in your hand: click twice inside the outline on floor 1, beside your lift, or drag across it. A green ghost means it fits; a red ghost tells you exactly why not. Esc or a right-click puts the tool down.',
     build: ['office_s'],
     guide: ({ sim }) => {
       const have = count(sim, 'office_s', 'office_l');
-      return besideLift(sim, 'office_s', 1, Math.max(1, 2 - have), have ? 'One more office here' : 'Two offices here, beside the lift');
+      // two side by side if they fit, else one at a time (a narrow lobby split by the lift)
+      return besideLift(sim, 'office_s', 1, Math.max(1, 2 - have), have ? 'One more office here' : 'Two offices here, beside the lift')
+        ?? (have ? null : besideLift(sim, 'office_s', 1, 1, 'An office here, beside the lift'));
     },
     check: ({ sim }) => count(sim, 'office_s', 'office_l') >= 2,
   },
   {
     id: 'cafe', focusFloor: 1, title: 'Feed your workers',
-    text: 'Workers want lunch close by. Build a Café from the Eat tab, on the ground floor or near the offices.',
+    text: 'Workers want lunch close by. A Café is in your hand: click inside the outline, on the ground floor next to the lobby or near the offices.',
     build: ['cafe'],
     guide: ({ sim }) => guideFor(sim, 'cafe', 0, 1, 'A café here, next to the lobby') ?? guideFor(sim, 'cafe', 1, 1, 'A café here'),
     check: ({ sim }) => count(sim, 'cafe', 'diner') >= 1,
   },
   {
     id: 'rush', focusFloor: 1, title: 'Watch the first rush',
-    text: 'Press Space to run time and 2 or 3 to speed it up. Tenants move in during the day. Watch the first workers arrive and queue for your lift.',
+    text: 'Tap Space to run or pause time, and 2 or 3 to speed it up. Tenants move in during the day. Watch the first workers arrive and queue for your lift. Press H (or Home) to fit the whole tower in view.',
     spot: ['[data-tut="speed"]'],
     check: ({ sim }) => sim.state.people.some((p) => p.role === 'worker' && p.loc !== 'offsite'),
   },
   {
     id: 'mood', focusFloor: 1, title: 'Read a mood',
-    text: 'Click one of the little people. The inspector shows how they feel and why. Long waits and crowding sour moods, and sour moods empty rooms.',
+    text: 'Click one of the little people (zoom in with a pinch, the mouse wheel or the + key to make them bigger). The inspector shows how they feel and why. Long waits and crowding sour moods, and sour moods empty rooms.',
     check: ({ view }) => view.selection?.kind === 'person',
   },
   {
@@ -181,7 +187,7 @@ export const CHAPTERS: TutorialStep[] = [
   },
   {
     id: 'ch-hotel', chapter: true, title: 'Hotel rooms',
-    text: 'Guests pay per night and check in from mid-afternoon. Build two Guest rooms from the Stay tab, near your lift. Remember: guests leave rooms dirty.',
+    text: 'Guests pay per night and check in from mid-afternoon. Guest rooms are in your hand: build two inside the outline near your lift (they are in the Stay tab too). Remember: guests leave rooms dirty.',
     build: ['hotel_room'], focusFloor: 2,
     guide: ({ sim }) => {
       const n = Math.max(1, 2 - count(sim, 'hotel_room'));
@@ -191,7 +197,7 @@ export const CHAPTERS: TutorialStep[] = [
   },
   {
     id: 'ch-linen', chapter: true, title: 'Add a linen room',
-    text: 'Cleaners need a Linen room within six floors of the guest rooms, or the rooms stay dirty and guests leave unhappy. Build one from the Services tab.',
+    text: 'Cleaners need a Linen room within six floors of the guest rooms, or the rooms stay dirty and guests leave unhappy. A Linen room is in your hand: click inside the outline (it is in the Services tab too).',
     build: ['housekeeping'], focusFloor: 2,
     guide: ({ sim }) => besideLift(sim, 'housekeeping', 1, 1, 'A linen room here') ?? besideLift(sim, 'housekeeping', 2, 1, 'A linen room here'),
     check: ({ sim }) => count(sim, 'housekeeping') >= 1,

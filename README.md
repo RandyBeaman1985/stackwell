@@ -83,9 +83,11 @@ cheat sheet.
 | `M` | Mute or unmute |
 | `?` or `F1` | Keyboard cheat sheet |
 
-With the mouse you pick rooms from the build palette and drag to place runs of them, use
-the scroll wheel to zoom, and move the view with the edges of the screen or with the
-minimap.
+Pick rooms from the build palette and click or drag to place them. On a trackpad, scroll
+with two fingers to move the view and pinch to zoom. With a mouse, the wheel zooms and
+right-drag (or holding Space and dragging) moves the view. `+` / `-` zoom, `H` fits the
+tower, and Settings has a "Scroll wheel" option if the automatic choice is wrong for
+your device.
 
 ## Quick start
 
@@ -176,6 +178,12 @@ audio only read simulation state and send it commands. They never change it dire
 
 For the rules and numbers, read [`docs/DESIGN.md`](docs/DESIGN.md). For the simulation
 API, read [`docs/SIM-API.md`](docs/SIM-API.md).
+
+## Credits
+
+Music: the five recorded tracks in `public/music` (title, morning, midday, evening and night) were generated
+with ElevenLabs Music for this project. The synthesised score in `src/audio/music.ts` remains as the fallback
+if a recording cannot be loaded.
 
 ## Licence
 

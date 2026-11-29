@@ -4,9 +4,10 @@ export type ActionId =
   | 'focusPalette' | 'toolDemolish' | 'toolInspect' | 'toolRent' | 'toolEyedropper'
   | 'cycleOverlay' | 'toggleLedger' | 'toggleCharter' | 'toggleOverview' | 'toggleFeed' | 'toggleImprovements' | 'toggleLantern'
   | 'toggleMute' | 'save' | 'help'
+  | 'zoomIn' | 'zoomOut' | 'fitTower'
   | 'cat1' | 'cat2' | 'cat3' | 'cat4' | 'cat5' | 'cat6' | 'cat7' | 'cat8' | 'catPrev' | 'catNext';
 
-export interface ActionInfo { label: string; group: 'Time' | 'Tools' | 'Panels' | 'Build' | 'General' }
+export interface ActionInfo { label: string; group: 'Time' | 'Tools' | 'Panels' | 'Build' | 'Camera' | 'General' }
 
 export const ACTIONS: Record<ActionId, ActionInfo> = {
   pause: { label: 'Pause or resume', group: 'Time' },
@@ -30,7 +31,10 @@ export const ACTIONS: Record<ActionId, ActionInfo> = {
   toggleLantern: { label: 'Lantern Night', group: 'Panels' },
   toggleMute: { label: 'Mute or unmute', group: 'General' },
   save: { label: 'Save to a slot', group: 'General' },
-  help: { label: 'Keyboard cheat sheet', group: 'General' },
+  help: { label: 'Controls and keyboard cheat sheet', group: 'General' },
+  zoomIn: { label: 'Zoom in', group: 'Camera' },
+  zoomOut: { label: 'Zoom out', group: 'Camera' },
+  fitTower: { label: 'Fit the whole tower in view', group: 'Camera' },
   cat1: { label: 'Build category 1: Transit', group: 'Build' },
   cat2: { label: 'Build category 2: Work', group: 'Build' },
   cat3: { label: 'Build category 3: Live', group: 'Build' },
@@ -57,6 +61,7 @@ export const DEFAULT_KEYMAP: Keymap = {
   'shift+digit1': 'cat1', 'shift+digit2': 'cat2', 'shift+digit3': 'cat3', 'shift+digit4': 'cat4',
   'shift+digit5': 'cat5', 'shift+digit6': 'cat6', 'shift+digit7': 'cat7', 'shift+digit8': 'cat8',
   '[': 'catPrev', ']': 'catNext',
+  '=': 'zoomIn', '+': 'zoomIn', '-': 'zoomOut', home: 'fitTower', h: 'fitTower',
 };
 
 export interface KeyLike {
@@ -142,7 +147,7 @@ export const effectiveKeymap = (custom: unknown): Keymap => sanitizeKeymap(custo
 export const combosOf = (map: Keymap, action: ActionId): string[] => Object.entries(map).filter(([, a]) => a === action).map(([c]) => c);
 
 /** Combos that count as "the same key" for the cheat sheet (aliases of the default help / redo keys are hidden there). */
-export const HIDDEN_ALIASES = new Set(['shift+/', 'f1', 'mod+y']);
+export const HIDDEN_ALIASES = new Set(['shift+/', 'f1', 'mod+y', '+']);
 
 /** The action a combo is already bound to, if it is not `action` itself. */
 export function conflictOf(map: Keymap, combo: string, action: ActionId): ActionId | null {

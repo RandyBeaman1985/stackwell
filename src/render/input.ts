@@ -1,15 +1,22 @@
-// Canvas input: camera control (wheel/pinch zoom to cursor, pan, keys, edge pan) and tool actions
-// (build with ghost + drag runs, demolish sweep, inspect/select/follow, rent paint, eyedropper) -> app commands.
+// Canvas input: camera control (trackpad scroll pans, pinch / mouse wheel zoom to cursor, drag pan, hold-Space
+// pan, keys, edge pan, drag auto-scroll) and tool actions (build with ghost + drag runs, demolish sweep,
+// inspect/select/follow, rent paint, eyedropper) -> app commands.
 import type { App } from '../app/contract';
 import type { BuildableId, GhostResult, ShaftKind } from '../sim';
 import { LOT_W, MAX_FLOOR, MIN_FLOOR, ROOM_DEFS, isShaftKind } from '../sim';
-import type { Camera } from './camera';
+import type { Camera, WheelStream } from './camera';
+import { ZOOM_STEP, newWheelStream, towerFrame, wheelIntent } from './camera';
 import type { CursorView, GhostDraw, GhostItem, Highlight } from './cursor';
 import { FLOOR_PX, TILE_PX, cellTop, worldToCell } from './geom';
 import { runXs, shaftSpan, snapLeft, stretchSpan } from './logic';
 import type { PeopleView } from './people';
 
-const DRAG_PX = 5;
+/** How far (screen px) a press may wander and still count as a click: a slightly shaky click stays a click. */
+export const CLICK_SLOP = { mouse: 6, pen: 8, touch: 12 } as const;
+/** Auto-scroll zone at the canvas edges while dragging a build, a lift end or a sweep (screen px). */
+const AUTO_EDGE = 48;
+/** Auto-scroll speed at the very edge (screen px / s); faster past it, up to twice that. */
+const AUTO_SPEED = 900;
 const RENT_COLORS = { budget: 0x6fb3d9, fair: 0x8fd18a, premium: 0xe8a33d, luxe: 0xd9366f } as const;
 
 type Mode =
@@ -23,6 +30,8 @@ type Mode =
 
 interface Ptr { id: number; x: number; y: number; type: string; button: number; startX: number; startY: number }
 
+type Guide = NonNullable<App['view']['guide']>;
+
 export interface InputDeps {
   app: App;
   canvas: HTMLCanvasElement;
@@ -32,13 +41,22 @@ export interface InputDeps {
 }
 
 const floorName = (f: number): string => (f < 0 ? `B${-f}` : f === 0 ? 'Ground' : `F${f}`);
+const dollars = (n: number): string => `$${Math.round(n).toLocaleString('en-US')}`;
+/** The canvas tag has room for one sentence; the status bar keeps the full explanation. */
+const firstSentence = (t: string): string => { const i = t.indexOf('. '); return i > 0 ? t.slice(0, i + 1) : t; };
+const slopFor = (type: string): number => (type === 'touch' ? CLICK_SLOP.touch : type === 'pen' ? CLICK_SLOP.pen : CLICK_SLOP.mouse);
 
-const isEditable = (t: EventTarget | null): boolean => {
-  const el = t as HTMLElement | null;
-  if (!el || !el.tagName) return false;
-  const tag = el.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable === true;
-};
+/** Pure: is a tile inside a guide rectangle? */
+export function inGuide(g: { floor: number; x: number; w: number; h: number }, c: { floor: number; x: number }): boolean {
+  return c.x >= g.x && c.x < g.x + g.w && c.floor >= g.floor && c.floor < g.floor + Math.max(1, g.h);
+}
+
+/** Pure: auto-scroll strength (-2..2) along one axis for a pointer at `p` in a view `size` long. */
+export function edgePush(p: number, size: number, edge = AUTO_EDGE): number {
+  if (p < edge) return -Math.min(2, (edge - p) / edge);
+  if (p > size - edge) return Math.min(2, (p - (size - edge)) / edge);
+  return 0;
+}
 
 export class InputController {
   private ptrs = new Map<number, Ptr>();
@@ -53,9 +71,14 @@ export class InputController {
   private pinch: { d0: number; z0: number; mx: number; my: number } | null = null;
   private rightPan = false;
   private pendingButton = 0;
+  /** the press has moved past the click slop (it is a drag now) */
+  private moved = false;
+  private downAt = { x: 0, y: 0, type: 'mouse' };
   // build drag
   private buildAnchor: { floor: number; x: number } | null = null;
   private buildCur: { floor: number; x: number } | null = null;
+  /** the tutorial outline the current build drag started in: placements snap to it */
+  private buildGuide: Guide | null = null;
   private ghostKey = '';
   private ghostResults: GhostResult[] = [];
   private ghostNeed = true;
@@ -72,6 +95,11 @@ export class InputController {
   private winX = -1;
   private winY = -1;
   private inWindow = false;
+  private wheelSt: WheelStream = newWheelStream();
+  private gestureScale = 1;
+  /** pan limit: eased toward the target so it never yanks the view */
+  private limitTop = Number.NaN;
+  private limitSig = '';
 
   constructor(private d: InputDeps) {
     const c = d.canvas;
@@ -86,11 +114,28 @@ export class InputController {
     on(c, 'pointercancel', (e: PointerEvent) => this.cancelPtr(e));
     on(c, 'pointerleave', () => {
       this.inside = false;
-      if (this.ptrs.size === 0) { this.setHover(null); this.setHint(null); this.d.cursor.handles = []; this.d.cursor.hoverBox = null; }
+      if (this.ptrs.size === 0) {
+        this.setHover(null); this.setHint(null); this.d.cursor.handles = []; this.d.cursor.hoverBox = null;
+        // no stale ghost or price tag left on the tower while the pointer is over the palette or the rail
+        this.d.cursor.ghost = null; this.d.cursor.label = null; this.ghostKey = '';
+        if (this.app.view.ghost) this.app.setView({ ghost: null });
+      }
     });
     on(c, 'pointerenter', (e: PointerEvent) => { const p = this.local(e); this.cx = p.x; this.cy = p.y; this.inside = true; });
-    on(c, 'contextmenu', (e: Event) => e.preventDefault());
+    on(c, 'contextmenu', (e: Event) => {
+      e.preventDefault();
+      // right button during a drag (some platforms only report it here): cancel the drag, keep the tool
+      if (this.mode === 'build' || this.mode === 'resize' || this.mode === 'sweep') { this.abortAction(); this.mode = 'none'; this.pendingButton = -1; }
+    });
     on(c, 'wheel', (e: WheelEvent) => this.wheel(e), { passive: false });
+    // Safari's trackpad pinch arrives as gesture events, not ctrl+wheel
+    on(c, 'gesturestart', (e: Event) => { e.preventDefault(); this.gestureScale = 1; });
+    on(c, 'gesturechange', (e: Event) => this.gesture(e as Event & { scale?: number; clientX?: number; clientY?: number }));
+    on(c, 'gestureend', (e: Event) => e.preventDefault());
+    // A pinch over the interface panels must not zoom the whole page (the game has its own zoom and a UI scale setting)
+    on(window, 'wheel', (e: WheelEvent) => { if (e.ctrlKey && e.target !== c && !e.defaultPrevented) e.preventDefault(); }, { passive: false });
+    on(window, 'gesturestart', (e: Event) => e.preventDefault());
+    on(window, 'gesturechange', (e: Event) => e.preventDefault());
     // Capture phase: runs before the app's document-level key handler, so Escape during a drag can
     // cancel just the drag (and stop there) instead of also dropping the tool or the selection.
     on(window, 'keydown', (e: KeyboardEvent) => this.keydownCapture(e), { capture: true });
@@ -101,14 +146,19 @@ export class InputController {
     // canvas edges, so canvas-only tracking could never pan left or up
     on(window, 'pointermove', (e: PointerEvent) => { this.winX = e.clientX; this.winY = e.clientY; this.inWindow = true; }, { passive: true });
     on(document.documentElement, 'pointerleave', () => { this.inWindow = false; });
-    this.offs.push(d.app.on('command', () => { this.ghostNeed = true; }));
+    this.offs.push(d.app.on('command', () => { this.ghostNeed = true; this.limitSig = ''; }));
+    this.offs.push(d.app.on('simReplaced', () => { this.limitSig = ''; this.limitTop = Number.NaN; }));
+    this.offs.push(d.app.on('camera', (e) => this.cameraOp(e.op)));
+    this.offs.push(d.app.on('viewChanged', (e) => {
+      if (e.keys.includes('panHold') && this.inside && this.mode === 'none') this.refreshHover();
+    }));
   }
 
   destroy(): void {
     for (const o of this.offs) o();
     this.offs.length = 0;
     this.d.canvas.style.cursor = '';
-    this.d.camera.keyX = this.d.camera.keyY = 0;
+    this.d.camera.stopKeys();
   }
 
   // ───────────────────────── helpers ─────────────────────────
@@ -116,6 +166,7 @@ export class InputController {
   private get app(): App { return this.d.app; }
   private get cam(): Camera { return this.d.camera; }
   private get tool(): App['view']['tool'] { return this.app.view.tool; }
+  private get panHeld(): boolean { return !!this.app.view.panHold; }
 
   private local(e: { clientX: number; clientY: number }): { x: number; y: number } {
     const r = this.d.canvas.getBoundingClientRect();
@@ -147,6 +198,10 @@ export class InputController {
     if (this.app.view.hint !== text) this.app.setView({ hint: text });
   }
 
+  private setCursor(c: string): void {
+    if (this.d.canvas.style.cursor !== c) this.d.canvas.style.cursor = c;
+  }
+
   private shaftName(s: { name?: string; kind: ShaftKind }): string {
     return s.name || ROOM_DEFS[s.kind].name;
   }
@@ -175,6 +230,24 @@ export class InputController {
     return { x: s.x * TILE_PX, y: cellTop(s.top), w: s.w * TILE_PX, h: (s.top - s.bottom + 1) * FLOOR_PX };
   }
 
+  /** The camera moved under a still pointer: what is under it (ghost, hover box, drag end) changed. */
+  private afterCameraMove(): void {
+    if (this.mode === 'build') this.dragBuild(this.cx, this.cy);
+    else if (this.mode === 'resize') this.dragResize(this.cx, this.cy);
+    else if (this.mode === 'sweep') this.sweepTo(this.cx, this.cy);
+    else if (this.mode === 'none' && this.inside) this.refreshHover();
+  }
+
+  private refreshHover(): void {
+    const c = this.cellAt(this.cx, this.cy);
+    this.setHover(c);
+    this.updateHover(this.cx, this.cy, c);
+  }
+
+  private stopFollowing(): void {
+    if (this.app.view.follow !== null) this.app.setView({ follow: null });
+  }
+
   // ───────────────────────── pointer events ─────────────────────────
 
   private down(e: PointerEvent): void {
@@ -185,6 +258,11 @@ export class InputController {
     this.cx = p.x;
     this.cy = p.y;
     this.inside = true;
+    this.moved = false;
+    this.downAt = { x: p.x, y: p.y, type: e.pointerType || 'mouse' };
+    // a press takes the view from any scripted camera move (tutorial framing, a jump): the world must not
+    // slide under a drag that has just started
+    this.cam.halt();
     if (this.d.canvas.tabIndex < 0) this.d.canvas.tabIndex = 0;
     // second finger: pinch/pan, aborting any one-finger action
     const touches = [...this.ptrs.values()].filter((q) => q.type === 'touch');
@@ -194,7 +272,8 @@ export class InputController {
       this.pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, z0: this.cam.zoom, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
       this.mode = 'pinch';
       this.cam.dragging = true;
-      this.app.setView({ follow: null });
+      this.cam.stop();
+      this.stopFollowing();
       return;
     }
     if (e.button === 2) {
@@ -212,19 +291,35 @@ export class InputController {
       return;
     }
     if (e.button === 1) {
-      this.mode = 'pending';
+      this.startPan();
       this.pendingButton = 1;
-      this.rightPan = true;
-      this.d.canvas.style.cursor = 'grabbing';
       return;
     }
     if (e.button !== 0) return;
     this.rightPan = false;
     this.pendingButton = 0;
-    const t = this.tool;
+    // hold Space (the pause key) and drag: pan with any tool; the key handler then skips the pause
+    if (this.panHeld && e.pointerType !== 'touch') {
+      if (this.app.view.panHold !== 'used') this.app.setView({ panHold: 'used' });
+      this.startPan();
+      return;
+    }
     const c = this.cellAt(p.x, p.y);
+    // the tutorial outline: a press inside it builds what the step asks for, whatever tool is in hand
+    const guide = this.guideAt(c);
+    if (guide) {
+      const t = this.tool;
+      const builds = guide.builds ?? [];
+      if (!(t.kind === 'build' && builds.includes(t.id))) {
+        const next = { kind: 'build' as const, id: builds[0]! };
+        this.app.setView({ tool: next, ghost: null, selection: null });
+        this.lastTool = this.app.view.tool; // a tool change we made ourselves: do not abort the drag in frame()
+      }
+      if (this.beginBuild(p.x, p.y, c, guide)) return;
+    }
+    const t = this.tool;
     if (t.kind === 'build') {
-      if (this.beginBuild(p.x, p.y, c)) return;
+      if (this.beginBuild(p.x, p.y, c, null)) return;
       this.mode = 'none';
       return;
     }
@@ -238,6 +333,23 @@ export class InputController {
     }
     // inspect / eyedropper: click or pan
     this.mode = 'pending';
+  }
+
+  private startPan(): void {
+    this.mode = 'pan';
+    this.rightPan = true;
+    this.cam.dragging = true;
+    this.cam.stop();
+    this.moveSamples.length = 0;
+    this.stopFollowing();
+    this.setCursor('grabbing');
+  }
+
+  /** The tutorial guide under a tile, when it says what to build. */
+  private guideAt(c: { floor: number; x: number } | null): Guide | null {
+    const g = this.app.view.guide;
+    if (!g || !c || !g.builds?.length) return null;
+    return inGuide(g, c) ? g : null;
   }
 
   private move(e: PointerEvent): void {
@@ -254,17 +366,24 @@ export class InputController {
       this.updatePinch();
       return;
     }
-    if (this.mode === 'pending' && ptr) {
-      if (Math.hypot(p.x - ptr.startX, p.y - ptr.startY) > DRAG_PX) {
-        this.mode = 'pan';
-        this.cam.dragging = true;
-        this.cam.stop();
-        this.moveSamples.length = 0;
-        this.app.setView({ follow: null });
-        this.d.canvas.style.cursor = 'grabbing';
-      }
+    // a second mouse button pressed mid-drag arrives as a move (one pointer per mouse): right button cancels the drag
+    if (e.button === 2 && (e.buttons & 2) !== 0 && (this.mode === 'build' || this.mode === 'resize' || this.mode === 'sweep')) {
+      this.abortAction();
+      this.mode = 'none';
+      this.pendingButton = -1; // swallow the release
+      return;
+    }
+    if (ptr && !this.moved && Math.hypot(p.x - ptr.startX, p.y - ptr.startY) > slopFor(ptr.type)) this.moved = true;
+    if (this.mode === 'pending' && ptr && this.moved) {
+      this.mode = 'pan';
+      this.cam.dragging = true;
+      this.cam.stop();
+      this.moveSamples.length = 0;
+      this.stopFollowing();
+      this.setCursor('grabbing');
     }
     if (this.mode === 'pan') {
+      if (!ptr) return;
       this.cam.panBy(p.x - px, p.y - py);
       const t = performance.now();
       this.moveSamples.push({ t, x: p.x, y: p.y });
@@ -293,7 +412,6 @@ export class InputController {
         this.cam.dragging = false;
         // swallow the remaining finger until it lifts
         for (const q of this.ptrs.values()) { q.startX = Infinity; }
-        this.mode = this.ptrs.size ? 'none' : 'none';
       }
       return;
     }
@@ -301,7 +419,7 @@ export class InputController {
     const mode = this.mode;
     this.mode = 'none';
     this.cam.dragging = false;
-    this.d.canvas.style.cursor = '';
+    this.setCursor('');
     if (this.pendingButton === -1) { this.pendingButton = 0; return; }
     if (mode === 'pan') {
       // fling from the last samples
@@ -314,6 +432,7 @@ export class InputController {
       }
       this.moveSamples.length = 0;
       this.rightPan = false;
+      if (this.inside) this.refreshHover();
       return;
     }
     if (mode === 'pending') {
@@ -324,7 +443,7 @@ export class InputController {
         return;
       }
       this.rightPan = false;
-      if (ptr.button === 0) this.click(p.x, p.y);
+      if (ptr.button === 0) this.click(ptr.startX === Infinity ? p.x : ptr.startX, ptr.startX === Infinity ? p.y : ptr.startY);
       return;
     }
     if (mode === 'build') { this.finishBuild(p.x, p.y); return; }
@@ -363,18 +482,57 @@ export class InputController {
   private wheel(e: WheelEvent): void {
     e.preventDefault();
     const p = this.local(e);
-    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
-    const dy = e.deltaY * unit;
-    const factor = Math.exp(-dy * (e.ctrlKey ? 0.012 : 0.0016));
-    this.cam.zoomAt(p.x, p.y, factor);
+    this.cx = p.x;
+    this.cy = p.y;
+    const intent = wheelIntent(e, this.wheelSt, performance.now(), this.app.view.settings.wheelMode ?? 'auto');
+    if (intent.kind === 'pan') {
+      // 1:1 with the fingers; the browser's own momentum events carry the glide, so no extra inertia here
+      this.cam.stop();
+      this.cam.panBy(intent.dx, intent.dy);
+      this.stopFollowing();
+    } else {
+      // a pinch tracks the fingers exactly; wheel notches ease (each notch is a big step)
+      const pinch = e.ctrlKey && Math.abs(e.deltaY) < 50 && e.deltaMode === 0;
+      this.cam.zoomAt(p.x, p.y, intent.factor, pinch);
+    }
+    this.afterCameraMove();
+  }
+
+  private gesture(e: Event & { scale?: number; clientX?: number; clientY?: number }): void {
+    e.preventDefault();
+    const s = typeof e.scale === 'number' && e.scale > 0 ? e.scale : 1;
+    const f = s / this.gestureScale;
+    this.gestureScale = s;
+    const p = typeof e.clientX === 'number' && typeof e.clientY === 'number' ? this.local({ clientX: e.clientX, clientY: e.clientY }) : { x: this.cx, y: this.cy };
+    if (Number.isFinite(f) && f > 0) this.cam.zoomAt(p.x, p.y, f, true);
+    this.afterCameraMove();
+  }
+
+  /** Zoom keys, zoom buttons and "fit the tower". */
+  private cameraOp(op: 'zoomIn' | 'zoomOut' | 'fit'): void {
+    const cam = this.cam;
+    if (op === 'fit') {
+      const s = this.app.sim.state;
+      // the build palette and the right rail cover the sides: fit into the open middle
+      const side = Math.min(330, cam.viewW * 0.24);
+      const f = towerFrame(s.rooms, s.shafts, Math.max(200, cam.viewW - side * 2), cam.viewH * 0.82, TILE_PX, FLOOR_PX, LOT_W);
+      this.stopFollowing();
+      cam.centerOn(f.cx, f.cy, f.zoom, this.app.view.settings.reducedMotion);
+      return;
+    }
+    const sx = cam.viewW / 2;
+    const sy = cam.viewH / 2;
+    cam.zoomAt(sx, sy, op === 'zoomIn' ? ZOOM_STEP : 1 / ZOOM_STEP, this.app.view.settings.reducedMotion);
+    this.afterCameraMove();
   }
 
   // ───────────────────────── keyboard ─────────────────────────
 
   /**
    * Key ownership: this controller owns only the camera keys (WASD / arrows, held) and Escape while a
-   * drag is in progress. Everything else (Space = pause, Escape = cancel tool / selection / menu, tool
-   * and panel hotkeys) belongs to the app's keymap (src/app/keys.ts), so no key ever fires twice.
+   * drag is in progress. Everything else (Space = tap to pause / hold to pan, Escape = cancel tool /
+   * selection / menu, zoom keys, tool and panel hotkeys) belongs to the app's keymap (src/app/keys.ts),
+   * so no key ever fires twice.
    */
   private keydownCapture(e: KeyboardEvent): void {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
@@ -406,7 +564,7 @@ export class InputController {
   private keyup(e: KeyboardEvent): void {
     this.shift = e.shiftKey;
     const k = e.key.toLowerCase();
-    if (!this.keysDown.delete(k)) return;
+    if (!this.keysDown.delete(k)) { if (e.key === 'Shift') this.syncKeys(); return; }
     this.syncKeys();
   }
 
@@ -417,13 +575,14 @@ export class InputController {
     this.cam.keyX = x;
     this.cam.keyY = y;
     this.cam.keyBoost = this.shift;
-    if (x || y) this.app.setView({ follow: null });
+    if (x || y) this.stopFollowing();
   }
 
   private blur(): void {
     this.keysDown.clear();
-    this.cam.keyX = this.cam.keyY = 0;
+    this.cam.stopKeys();
     this.abortAction();
+    if (this.mode === 'pan' || this.mode === 'pending') { this.mode = 'none'; this.cam.dragging = false; this.setCursor(''); }
   }
 
   private cancelTool(): void {
@@ -436,18 +595,20 @@ export class InputController {
     this.mode = this.mode === 'pinch' ? 'pinch' : 'none';
     this.buildAnchor = null;
     this.buildCur = null;
+    this.buildGuide = null;
     this.resize = null;
     this.sweepRooms.clear();
     this.sweepShafts.clear();
     this.d.cursor.highlights = [];
     this.d.cursor.handles = [];
+    this.d.cursor.label = null;
     this.ghostNeed = true;
     this.ghostKey = '';
     this.d.cursor.ghost = null;
     if (this.app.view.ghost) this.app.setView({ ghost: null });
     this.setHint(null);
     this.cam.dragging = false;
-    this.d.canvas.style.cursor = '';
+    this.setCursor('');
   }
 
   // ───────────────────────── click / hover ─────────────────────────
@@ -486,9 +647,25 @@ export class InputController {
     const t = this.tool;
     cur.hoverBox = null;
     cur.handles = [];
-    const canvas = this.d.canvas;
+    if (this.panHeld) {
+      // hold Space: the pointer is a hand until the key comes up
+      this.setCursor('grab');
+      cur.ghost = null;
+      cur.label = null;
+      if (this.app.view.ghost) this.app.setView({ ghost: null });
+      this.setHint('Drag to move the view. Let go of Space to go back to the tool.');
+      return;
+    }
+    // over the tutorial outline: show what a press there will build
+    const guide = this.guideAt(c);
+    if (guide && !(t.kind === 'build' && (guide.builds ?? []).includes(t.id))) {
+      this.setCursor('crosshair');
+      this.setHint(null);
+      this.updateHoverGhost(c, guide.builds![0]!, guide);
+      return;
+    }
     if (t.kind === 'build') {
-      canvas.style.cursor = 'crosshair';
+      this.setCursor('crosshair');
       const def = ROOM_DEFS[t.id];
       // shaft end handles
       if (def.lift && c) {
@@ -497,62 +674,91 @@ export class InputController {
         if (s && (c.floor === s.top || c.floor === s.bottom)) {
           const top = c.floor === s.top;
           cur.handles = [{ x: s.x * TILE_PX, y: top ? cellTop(s.top) : cellTop(s.bottom) + FLOOR_PX, w: s.w * TILE_PX, dir: top ? 1 : -1 }];
-          canvas.style.cursor = 'ns-resize';
+          this.setCursor('ns-resize');
           cur.ghost = null;
+          cur.label = null;
           if (this.app.view.ghost) this.app.setView({ ghost: null });
           this.setHint(`Drag the ${top ? 'top' : 'bottom'} of ${this.shaftName(s)} (${floorName(s.bottom)}–${floorName(s.top)}) up or down to stretch or shorten it`);
           return;
         }
       }
       this.setHint(null);
-      this.updateHoverGhost(c);
+      this.updateHoverGhost(c, t.id, guide);
       return;
     }
     this.setHint(null);
     cur.ghost = null;
+    cur.label = null;
     if (this.app.view.ghost) this.app.setView({ ghost: null });
     const h = this.hitAt(c);
     if (t.kind === 'demolish') {
-      canvas.style.cursor = h ? 'crosshair' : '';
+      this.setCursor(h ? 'crosshair' : 'not-allowed');
       if (h) { const b = this.boxOf(h); if (b) cur.hoverBox = { ...b, color: 0xff4d6d }; }
     } else if (t.kind === 'rent') {
-      canvas.style.cursor = h?.kind === 'room' ? 'cell' : '';
-      if (h?.kind === 'room') { const b = this.boxOf(h); if (b) cur.hoverBox = { ...b, color: RENT_COLORS[this.app.view.rentBrush] }; }
+      const rentable = h?.kind === 'room' && this.rentable(h.id);
+      this.setCursor(rentable ? 'cell' : 'not-allowed');
+      if (rentable) { const b = this.boxOf(h); if (b) cur.hoverBox = { ...b, color: RENT_COLORS[this.app.view.rentBrush] }; }
     } else if (t.kind === 'eyedropper') {
-      canvas.style.cursor = h ? 'copy' : '';
+      this.setCursor(h ? 'copy' : 'not-allowed');
       if (h) { const b = this.boxOf(h); if (b) cur.hoverBox = { ...b, color: 0xffd45a }; }
     } else {
-      // inspect
+      // inspect: a hand over the open tower says "drag to move"; a pointer over things says "click me"
       const w = this.cam.toWorld(sx, sy);
       const pid = this.d.people.pick(w.x, w.y, this.personRadius());
-      canvas.style.cursor = pid >= 0 || h ? 'pointer' : '';
+      this.setCursor(pid >= 0 || h ? 'pointer' : 'grab');
       if (pid < 0 && h) { const b = this.boxOf(h); if (b) cur.hoverBox = { ...b, color: 0xffffff }; }
     }
   }
 
+  private rentable(roomId: number): boolean {
+    const r = this.app.sim.query.room(roomId);
+    if (!r) return false;
+    const d = ROOM_DEFS[r.kind];
+    return !!(d.rentable || d.hotel || d.commercial);
+  }
+
   // ───────────────────────── build ─────────────────────────
 
-  private buildDef(): { id: BuildableId; w: number; h: number; shaft: boolean; concourse: boolean } | null {
+  private buildDef(id?: BuildableId): { id: BuildableId; w: number; h: number; shaft: boolean; concourse: boolean } | null {
     const t = this.tool;
-    if (t.kind !== 'build') return null;
-    const def = ROOM_DEFS[t.id];
-    return { id: t.id, w: def.w, h: def.h, shaft: isShaftKind(t.id), concourse: t.id === 'concourse' };
+    const kind = id ?? (t.kind === 'build' ? t.id : null);
+    if (!kind) return null;
+    const def = ROOM_DEFS[kind];
+    return { id: kind, w: def.w, h: def.h, shaft: isShaftKind(kind), concourse: kind === 'concourse' };
+  }
+
+  /** Where a press (no drag) puts things: the whole outline for a lobby or lift guide, the guide's slot for rooms. */
+  private clickSpec(
+    b: { id: BuildableId; w: number; shaft: boolean; concourse: boolean },
+    c: { floor: number; x: number },
+    g: Guide | null,
+  ): { xs: number[]; w?: number; bottom?: number; top?: number; floor: number } {
+    if (b.shaft) {
+      if (g) return { xs: [g.x], floor: g.floor, bottom: g.floor, top: g.floor + Math.max(1, g.h - 1) };
+      const sp = shaftSpan(c.floor, c.floor + 1, MIN_FLOOR, MAX_FLOOR);
+      return { xs: [snapLeft(c.x, b.w)], floor: sp.bottom, bottom: sp.bottom, top: sp.top };
+    }
+    if (b.concourse) {
+      if (g) return { xs: [g.x], w: g.w, floor: g.floor };
+      const s = stretchSpan(c.x, c.x, false);
+      return { xs: [s.x], w: s.w, floor: c.floor };
+    }
+    if (g) return { xs: [this.guideSlot(g, b.w, c.x)], floor: g.floor };
+    return { xs: [snapLeft(c.x, b.w)], floor: c.floor };
+  }
+
+  /** Left x of the guide slot (a room-wide cell of the outline) under tile `x`. */
+  private guideSlot(g: Guide, w: number, x: number): number {
+    const n = Math.max(1, Math.floor(g.w / w));
+    const i = Math.min(n - 1, Math.max(0, Math.floor((x - g.x) / w)));
+    return g.x + i * w;
   }
 
   /** Query the ghost for the pointer tile (not dragging). */
-  private updateHoverGhost(c: { floor: number; x: number } | null): void {
-    const b = this.buildDef();
-    if (!b || !c) { this.d.cursor.ghost = null; if (this.app.view.ghost) this.app.setView({ ghost: null }); return; }
-    let spec: { xs: number[]; w?: number; bottom?: number; top?: number; floor: number };
-    if (b.shaft) {
-      const left = snapLeft(c.x, b.w);
-      const sp = shaftSpan(c.floor, c.floor + 1, MIN_FLOOR, MAX_FLOOR);
-      spec = { xs: [left], floor: sp.bottom, bottom: sp.bottom, top: sp.top };
-    } else if (b.concourse) {
-      const s = stretchSpan(c.x, c.x, false);
-      spec = { xs: [s.x], w: s.w, floor: c.floor };
-    } else spec = { xs: [snapLeft(c.x, b.w)], floor: c.floor };
-    this.applyGhost(b, spec, false);
+  private updateHoverGhost(c: { floor: number; x: number } | null, id: BuildableId, guide: Guide | null): void {
+    const b = this.buildDef(id);
+    if (!b || !c) { this.d.cursor.ghost = null; this.d.cursor.label = null; if (this.app.view.ghost) this.app.setView({ ghost: null }); return; }
+    this.applyGhost(b, this.clickSpec(b, c, guide), false);
   }
 
   private applyGhost(
@@ -572,17 +778,51 @@ export class InputController {
     // publish: first failure (reason) else the last placement with the running total
     const bad = res.find((r) => !r.ok);
     const pub = bad ?? res[res.length - 1];
+    this.d.cursor.label = this.ghostLabel(b.id, res, spec);
     const prev = this.app.view.ghost;
     if (pub && (!prev || prev.x !== pub.x || prev.floor !== pub.floor || prev.ok !== pub.ok || prev.text !== pub.text || prev.runningCost !== pub.runningCost || prev.w !== pub.w)) {
       this.app.setView({ ghost: bad ? { ...bad, runningCost: res[res.length - 1]!.runningCost } : pub });
     }
   }
 
-  private beginBuild(sx: number, sy: number, c: { floor: number; x: number } | null): boolean {
+  /** The tag next to the ghost: the price when it fits, the reason when it does not. */
+  private ghostLabel(id: BuildableId, res: GhostResult[], spec: { bottom?: number; top?: number }): CursorView['label'] {
+    if (!res.length) return null;
+    const bad = res.find((r) => !r.ok);
+    const ok = res.filter((r) => r.ok);
+    let x0 = Infinity, x1 = -Infinity, top = Infinity, bottom = -Infinity;
+    for (const r of res) {
+      x0 = Math.min(x0, r.x); x1 = Math.max(x1, r.x + r.w);
+      const t = spec.top !== undefined ? spec.top : r.floor + Math.max(1, ROOM_DEFS[id].h || r.h) - 1;
+      top = Math.min(top, cellTop(t));
+      bottom = Math.max(bottom, cellTop((spec.bottom ?? r.floor) - 1));
+    }
+    // inside a tutorial outline its own label sits on top: put the price tag under the ghost instead
+    const g = this.app.view.guide;
+    const underGuide = !!g && x1 > g.x && x0 < g.x + g.w && Math.abs(top - cellTop(g.floor + Math.max(1, g.h) - 1)) < FLOOR_PX * 0.75;
+    const name = ROOM_DEFS[id].name;
+    const why = bad ? firstSentence(bad.text) : '';
+    let text: string;
+    if (bad && ok.length === 0) text = why;
+    else if (bad) text = `${ok.length} of ${res.length} fit · ${dollars(ok.reduce((a, r) => a + r.cost, 0))} · ${why}`;
+    else if (res.length > 1) text = `${res.length} × ${name} · ${dollars(res[res.length - 1]!.runningCost)}`;
+    else if (spec.bottom !== undefined && spec.top !== undefined) text = `${name} ${floorName(spec.bottom)}–${floorName(spec.top)} · ${dollars(res[0]!.cost)}`;
+    else text = `${name} · ${dollars(res[0]!.cost)}`;
+    // a drag: the tag follows the end being dragged (a tall lift's top can be far off screen)
+    let x = ((x0 + x1) / 2) * TILE_PX;
+    let y = top;
+    if (this.mode === 'build' && this.moved && this.buildCur && this.buildAnchor) {
+      if (spec.bottom !== undefined && spec.top !== undefined && this.buildCur.floor < this.buildAnchor.floor) y = cellTop(spec.bottom);
+      else if (spec.bottom === undefined && res.length > 1) x = (this.buildCur.x < this.buildAnchor.x ? x0 + 3 : x1 - 3) * TILE_PX;
+    }
+    return { text, ok: !bad, x, y, ...(underGuide ? { below: bottom } : {}) };
+  }
+
+  private beginBuild(sx: number, sy: number, c: { floor: number; x: number } | null, guide: Guide | null): boolean {
     const b = this.buildDef();
     if (!b) return false;
     const cc = c ?? this.cellClamped(sx, sy);
-    if (b.shaft) {
+    if (b.shaft && !guide) {
       // resize an existing shaft by its end?
       const h = this.app.sim.query.hit(cc.floor, cc.x);
       const s = h.shaftId >= 0 ? this.app.sim.query.shaft(h.shaftId) : null;
@@ -590,12 +830,16 @@ export class InputController {
         this.resize = { id: s.id, end: cc.floor === s.top ? 'top' : 'bottom', kind: s.kind, bottom: s.bottom, top: s.top, x: s.x, w: s.w, nb: s.bottom, nt: s.top };
         this.mode = 'resize';
         this.d.cursor.handles = [];
+        this.setCursor('ns-resize');
         return true;
       }
     }
-    this.buildAnchor = cc;
-    this.buildCur = cc;
+    this.buildGuide = guide;
+    // in a guide, the run starts where the outline says (a lift from its bottom floor, rooms on its slots)
+    this.buildAnchor = guide ? { floor: guide.floor, x: b.shaft ? guide.x : b.concourse ? cc.x : this.guideSlot(guide, b.w, cc.x) } : cc;
+    this.buildCur = this.buildAnchor;
     this.mode = 'build';
+    this.setCursor('crosshair');
     this.dragBuild(sx, sy);
     return true;
   }
@@ -604,18 +848,25 @@ export class InputController {
     const b = this.buildDef();
     const a = this.buildAnchor;
     if (!b || !a) return;
+    const g = this.buildGuide;
     const c = this.cellClamped(sx, sy);
     this.buildCur = c;
     this.setHover(c);
+    // until the press has moved past the click slop it is a click: the default placement at the press point
+    if (!this.moved) {
+      this.applyGhost(b, this.clickSpec(b, a, g), false);
+      return;
+    }
     if (b.shaft) {
-      const sp = shaftSpan(a.floor, c.floor, MIN_FLOOR, MAX_FLOOR);
-      this.applyGhost(b, { xs: [snapLeft(a.x, b.w)], floor: sp.bottom, bottom: sp.bottom, top: sp.top }, false);
+      const sp = shaftSpan(a.floor, g ? Math.max(c.floor, a.floor + 1) : c.floor, MIN_FLOOR, MAX_FLOOR);
+      this.applyGhost(b, { xs: [g ? a.x : snapLeft(a.x, b.w)], floor: sp.bottom, bottom: sp.bottom, top: sp.top }, false);
     } else if (b.concourse) {
       const dragged = a.x !== c.x;
       const s = stretchSpan(a.x, c.x, dragged);
       this.applyGhost(b, { xs: [s.x], w: s.w, floor: a.floor }, false);
     } else {
-      this.applyGhost(b, { xs: runXs(a.x, c.x, b.w), floor: a.floor }, false);
+      const xs = g ? runXs(a.x + Math.floor(b.w / 2), c.x, b.w) : runXs(a.x, c.x, b.w);
+      this.applyGhost(b, { xs, floor: a.floor }, false);
     }
   }
 
@@ -627,29 +878,29 @@ export class InputController {
     const res = this.ghostResults;
     const single = res.length === 1;
     const keepTool = !b.shaft || this.shift;
-    let first = true;
+    const it = this.d.cursor.ghost?.items[0];
     for (const r of res) {
       if (!r.ok && !single) continue;
       if (b.shaft) {
-        const it = this.d.cursor.ghost?.items[0];
         this.app.run({ type: 'placeShaft', kind: b.id as ShaftKind, x: r.x, bottom: it?.bottom ?? r.floor, top: it?.top ?? r.floor + 1 }, 'canvas');
       } else if (b.concourse) {
         this.app.run({ type: 'placeRoom', kind: 'concourse', floor: r.floor, x: r.x, w: r.w }, 'canvas');
       } else {
         this.app.run({ type: 'placeRoom', kind: b.id as Exclude<BuildableId, ShaftKind>, floor: r.floor, x: r.x }, 'canvas');
       }
-      first = false;
     }
-    void first;
     this.buildAnchor = null;
     this.buildCur = null;
+    this.buildGuide = null;
     this.ghostNeed = true;
     this.ghostKey = '';
-    if (!keepTool) this.app.setView({ tool: { kind: 'inspect' }, ghost: null });
-    // refresh the ghost under the cursor for the next placement
-    const c = this.cellAt(sx, sy);
     this.d.cursor.ghost = null;
-    if (keepTool) this.updateHoverGhost(c);
+    this.d.cursor.label = null;
+    if (!keepTool && this.tool.kind === 'build' && this.tool.id === b.id) this.app.setView({ tool: { kind: 'inspect' }, ghost: null });
+    // refresh the ghost under the cursor for the next placement
+    this.cx = sx;
+    this.cy = sy;
+    if (this.inside) this.refreshHover();
   }
 
   // ───────────────────────── resize shaft ─────────────────────────
@@ -661,8 +912,10 @@ export class InputController {
     this.setHover(c);
     let nb = r.bottom;
     let nt = r.top;
-    if (r.end === 'top') nt = Math.max(r.bottom + 1, Math.min(MAX_FLOOR, c.floor));
-    else nb = Math.min(r.top - 1, Math.max(MIN_FLOOR, c.floor));
+    if (this.moved) {
+      if (r.end === 'top') nt = Math.max(r.bottom + 1, Math.min(MAX_FLOOR, c.floor));
+      else nb = Math.min(r.top - 1, Math.max(MIN_FLOOR, c.floor));
+    }
     r.nb = nb;
     r.nt = nt;
     const res = this.app.sim.check({ type: 'resizeShaft', shaftId: r.id, bottom: nb, top: nt });
@@ -674,8 +927,13 @@ export class InputController {
     this.d.cursor.ghost = { kind: r.kind, items: [{ x: r.x, floor: nb, w: r.w, h: nt - nb + 1, ok, bottom: nb, top: nt }] };
     const sh = this.app.sim.query.shaft(r.id);
     const nm = sh ? this.shaftName(sh) : ROOM_DEFS[r.kind].name;
+    const same = nb === r.bottom && nt === r.top;
     const grow = nt - nb > r.top - r.bottom;
-    this.setHint(nb === r.bottom && nt === r.top ? `${nm}: drag to a new ${r.end} floor` : `${grow ? 'Stretch' : 'Shorten'} ${nm} to ${floorName(nb)}–${floorName(nt)}`);
+    this.setHint(same ? `${nm}: drag to a new ${r.end} floor` : `${grow ? 'Stretch' : 'Shorten'} ${nm} to ${floorName(nb)}–${floorName(nt)}`);
+    this.d.cursor.label = {
+      text: same ? `${nm}: drag up or down` : ok ? `${floorName(nb)}–${floorName(nt)} · ${res.cost < 0 ? `refund ${dollars(-res.cost)}` : dollars(res.cost)}` : firstSentence(res.text),
+      ok: ok || same, x: (r.x + r.w / 2) * TILE_PX, y: cellTop(nt),
+    };
     const prev = this.app.view.ghost;
     if (!prev || prev.floor !== gr.floor || prev.h !== gr.h || prev.ok !== gr.ok || prev.text !== gr.text) this.app.setView({ ghost: gr });
   }
@@ -684,19 +942,22 @@ export class InputController {
     const r = this.resize;
     this.resize = null;
     this.d.cursor.ghost = null;
+    this.d.cursor.label = null;
     this.app.setView({ ghost: null, hint: null });
     if (!r) return;
     if (r.nb !== r.bottom || r.nt !== r.top) this.app.run({ type: 'resizeShaft', shaftId: r.id, bottom: r.nb, top: r.nt }, 'canvas');
     this.ghostNeed = true;
+    if (this.inside) this.refreshHover();
   }
 
   // ───────────────────────── sweep (demolish / rent) ─────────────────────────
 
   private sweepTo(sx: number, sy: number): void {
+    // a shaky click must not sweep into the neighbour: only the pressed spot counts until it is a drag
+    if (!this.moved) { sx = this.downAt.x; sy = this.downAt.y; }
     const last = this.sweepLast ?? { x: sx, y: sy };
     const dist = Math.hypot(sx - last.x, sy - last.y);
     const steps = Math.max(1, Math.ceil(dist / Math.max(4, (TILE_PX * this.cam.zoom) / 2)));
-    const q = this.app.sim.query;
     const rent = this.tool.kind === 'rent';
     for (let i = 1; i <= steps; i++) {
       const x = last.x + ((sx - last.x) * i) / steps;
@@ -704,12 +965,7 @@ export class InputController {
       const h = this.hitAt(this.cellAt(x, y));
       if (!h) continue;
       if (h.kind === 'room') {
-        if (rent) {
-          const r = q.room(h.id);
-          if (!r) continue;
-          const d = ROOM_DEFS[r.kind];
-          if (!(d.rentable || d.hotel || d.commercial)) continue;
-        }
+        if (rent && !this.rentable(h.id)) continue;
         this.sweepRooms.add(h.id);
       } else if (!rent) this.sweepShafts.add(h.id);
     }
@@ -753,6 +1009,64 @@ export class InputController {
 
   // ───────────────────────── per frame ─────────────────────────
 
+  /**
+   * Keep the camera near what is built: the view may rise a good way above the roof (to plan and to drag
+   * lifts up) but never so far that the tower is lost in empty sky. Eased so a demolition never jerks it.
+   */
+  private updateLimit(dtMs: number): void {
+    const s = this.app.sim.state;
+    const sig = `${s.rooms.length}|${s.shafts.length}`;
+    let top = 0;
+    if (sig !== this.limitSig || Number.isNaN(this.limitTop)) {
+      for (const r of s.rooms) top = Math.max(top, r.floor + r.h - 1);
+      for (const sh of s.shafts) top = Math.max(top, sh.top);
+      this.limitSig = sig;
+      this.limitTarget = cellTop(Math.min(MAX_FLOOR, Math.max(22, top + 16)));
+    }
+    // a drag that is building upward may go to the top of the lot
+    const target = this.mode === 'build' || this.mode === 'resize' ? this.cam.bounds.y0 : this.limitTarget;
+    if (Number.isNaN(this.limitTop)) this.limitTop = target;
+    else if (target < this.limitTop) this.limitTop = target; // growing: at once
+    else {
+      // shrinking: never below what is on screen right now, then ease down
+      const viewTop = this.cam.cy - this.cam.viewH / (2 * this.cam.zoom);
+      const k = 1 - Math.exp(-dtMs / 400);
+      this.limitTop = Math.min(target, Math.max(this.limitTop + (target - this.limitTop) * k, Math.min(target, viewTop)));
+    }
+    this.cam.limit = { x0: -Infinity, x1: Infinity, y0: this.limitTop, y1: Infinity };
+  }
+  private limitTarget = 0;
+  private lastCamKey = '';
+
+  /** While dragging a build, a lift end or a sweep near (or past) the edge of the view, scroll the view along. */
+  private autoScroll(dtMs: number): void {
+    if (this.mode !== 'build' && this.mode !== 'resize' && this.mode !== 'sweep') return;
+    if (!this.moved) return;
+    const b = this.mode === 'build' ? this.buildDef() : null;
+    // a room run stays on its floor and a lift only moves vertically: scroll only along that axis
+    const axisX = this.mode === 'sweep' || (b !== null && !b.shaft);
+    const axisY = this.mode === 'sweep' || this.mode === 'resize' || (b !== null && b.shaft);
+    let ex = axisX ? edgePush(this.cx, this.cam.viewW) : 0;
+    let ey = axisY ? edgePush(this.cy, this.cam.viewH) : 0;
+    // over an interface panel (palette, rail, HUD, status bar) the tower beneath is hidden: scroll toward that side
+    if (!ex && !ey && this.inWindow && typeof document.elementFromPoint === 'function') {
+      const el = document.elementFromPoint(this.winX, this.winY);
+      if (el && el !== this.d.canvas && !(el instanceof HTMLCanvasElement && el === this.d.canvas)) {
+        if (axisX) ex = this.cx < this.cam.viewW * 0.3 ? -0.7 : this.cx > this.cam.viewW * 0.7 ? 0.7 : 0;
+        if (axisY) ey = this.cy < this.cam.viewH * 0.3 ? -0.7 : this.cy > this.cam.viewH * 0.7 ? 0.7 : 0;
+      }
+    }
+    // only toward where the drag is heading: a lift pressed near the bottom edge and dragged up must not scroll down
+    if ((ex < 0 && this.cx >= this.downAt.x) || (ex > 0 && this.cx <= this.downAt.x)) ex = 0;
+    if ((ey < 0 && this.cy >= this.downAt.y) || (ey > 0 && this.cy <= this.downAt.y)) ey = 0;
+    if (!ex && !ey) return;
+    const dt = Math.min(0.05, dtMs / 1000);
+    this.cam.cx += (ex * AUTO_SPEED * dt) / this.cam.zoom;
+    this.cam.cy += (ey * AUTO_SPEED * dt) / this.cam.zoom;
+    this.cam.clamp();
+    this.afterCameraMove();
+  }
+
   frame(dtMs: number): void {
     const v = this.app.view;
     // tool changed from outside (UI): drop any half-finished action and stale ghost
@@ -762,16 +1076,31 @@ export class InputController {
       this.ghostNeed = true;
       this.ghostKey = '';
       this.d.cursor.highlights = [];
-      if (v.tool.kind !== 'build') { this.d.cursor.ghost = null; if (v.ghost) this.app.setView({ ghost: null }); }
-      this.d.canvas.style.cursor = '';
-      if (this.inside && this.mode === 'none') this.updateHover(this.cx, this.cy, this.cellAt(this.cx, this.cy));
+      if (v.tool.kind !== 'build') { this.d.cursor.ghost = null; this.d.cursor.label = null; if (v.ghost) this.app.setView({ ghost: null }); }
+      if (this.mode !== 'pan') this.setCursor('');
+      if (this.inside && this.mode === 'none') this.refreshHover();
     }
     // refresh the hover ghost occasionally so cash/occupancy changes show
-    if (this.mode === 'none' && v.tool.kind === 'build' && this.inside && performance.now() - this.lastGhostMs > 400) {
+    if (this.mode === 'none' && (v.tool.kind === 'build' || v.guide) && this.inside && performance.now() - this.lastGhostMs > 400) {
       this.ghostNeed = true;
-      this.updateHover(this.cx, this.cy, this.cellAt(this.cx, this.cy));
+      this.refreshHover();
     }
     if (this.mode === 'sweep') this.refreshSweepHighlights();
+    // the camera eased, glided or followed under a still pointer: what is under it changed
+    const camKey = `${Math.round(this.cam.cx)},${Math.round(this.cam.cy)},${this.cam.zoom.toFixed(4)}`;
+    if (camKey !== this.lastCamKey) {
+      this.lastCamKey = camKey;
+      if (this.mode === 'none' && this.inside && this.ptrs.size === 0) this.refreshHover();
+    }
+    // the part of the view not covered by the HUD, the palette, the right rail and the status bar (roughly)
+    {
+      const vr = this.cam.visible();
+      const w = vr.x1 - vr.x0, h = vr.y1 - vr.y0;
+      this.d.cursor.viewRect = { x0: vr.x0 + w * 0.24, x1: vr.x1 - w * 0.26, y0: vr.y0 + h * 0.12, y1: vr.y1 - h * 0.12 };
+    }
+    if (v.screen === 'game') this.updateLimit(dtMs);
+    else this.cam.limit = null;
+    this.autoScroll(dtMs);
     // edge pan
     if (v.settings.edgePan && v.screen === 'game' && this.inWindow && this.mode === 'none' && this.ptrs.size === 0 && !this.cam.isFollowing && document.hasFocus()) {
       const w = window.innerWidth;
@@ -793,3 +1122,10 @@ export class InputController {
   /** Test hook: current mode name. */
   get modeName(): string { return this.mode; }
 }
+
+const isEditable = (t: EventTarget | null): boolean => {
+  const el = t as HTMLElement | null;
+  if (!el || !el.tagName) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable === true;
+};

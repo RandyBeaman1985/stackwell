@@ -123,14 +123,22 @@ export function openSettings(ctx: UICtx): void {
       auto.value = String(st.autosaveMinutes);
       if (auto.value !== String(st.autosaveMinutes)) auto.appendChild(h('option', { value: String(st.autosaveMinutes), text: `Every ${st.autosaveMinutes} min`, selected: true }));
       auto.addEventListener('change', () => app.setSettings({ autosaveMinutes: Number(auto.value) }));
+      const wheel = h('select', { class: 'input', id: 'set-wheel', 'data-testid': 'set-wheel' },
+        h('option', { value: 'auto', text: 'Auto: trackpad scroll moves, mouse wheel zooms' }),
+        h('option', { value: 'pan', text: 'Always move the view' }),
+        h('option', { value: 'zoom', text: 'Always zoom' })) as HTMLSelectElement;
+      wheel.value = st.wheelMode ?? 'auto';
+      wheel.addEventListener('change', () => app.setSettings({ wheelMode: wheel.value as 'auto' | 'pan' | 'zoom' }));
       const pct = (n: number): string => `${Math.round(n * 100)}%`;
       return h('div', { class: 'settings-grid' },
         h('fieldset', {}, h('legend', { text: 'Display' }),
           slider('Interface size', st.uiScale, 0.8, 1.5, 0.05, pct, (n) => app.setSettings({ uiScale: n }), 'set-scale'),
           toggle('Colour-blind friendly mood colours', 'Swaps the teal, amber and magenta moods for blue, yellow and purple. Mood is also shown with a face and a word.', st.colorBlindMood, (b) => app.setSettings({ colorBlindMood: b }), 'set-cb'),
           toggle('Reduce motion', 'Turns off panel animations, number counting and camera easing where possible.', st.reducedMotion, (b) => app.setSettings({ reducedMotion: b }), 'set-rm'),
-          toggle('Show people', 'Draw the little people in the tower. Turn off for a calmer view on slow machines.', st.showPeople, (b) => app.setSettings({ showPeople: b }), 'set-people'),
-          toggle('Pan by pushing the pointer to the screen edge', 'You can always pan with the arrow keys or by dragging.', st.edgePan, (b) => app.setSettings({ edgePan: b }), 'set-edge')),
+          toggle('Show people', 'Draw the little people in the tower. Turn off for a calmer view on slow machines.', st.showPeople, (b) => app.setSettings({ showPeople: b }), 'set-people')),
+        h('fieldset', {}, h('legend', { text: 'Controls' }),
+          field('Scroll wheel', wheel, 'Auto: a two-finger trackpad scroll moves the view and a mouse wheel zooms at the pointer. Pinch, or Ctrl / Cmd + scroll, always zooms; Shift + wheel always moves sideways.'),
+          toggle('Pan by pushing the pointer to the screen edge', 'You can always move the view with a two-finger scroll, a right-drag, Space + drag or the arrow keys.', st.edgePan, (b) => app.setSettings({ edgePan: b }), 'set-edge')),
         h('fieldset', {}, h('legend', { text: 'Sound' }),
           toggle('Mute everything', 'Also on the M key.', st.muted, (b) => app.setSettings({ muted: b }), 'set-mute'),
           slider('Master volume', st.volumes.master, 0, 1, 0.05, pct, (n) => app.setSettings({ volumes: { ...app.view.settings.volumes, master: n } }), 'set-vm'),
@@ -145,15 +153,48 @@ export function openSettings(ctx: UICtx): void {
   });
 }
 
+/** The pointer and trackpad controls, worded for the player's own setup (Mac or not, wheel setting, pause key). */
+export function pointerControls(o: { mac: boolean; wheelMode: 'auto' | 'pan' | 'zoom'; pauseKey: string | null; zoomIn: string | null; zoomOut: string | null; fit: string | null }): { combos: string[]; label: string }[] {
+  const mod = o.mac ? 'Cmd' : 'Ctrl';
+  const wheel = o.wheelMode === 'pan' ? 'move the view up and down (Settings: Scroll wheel)' : 'zoom at the pointer';
+  const scroll = o.wheelMode === 'zoom' ? 'zoom at the pointer (Settings: Scroll wheel)' : 'move the view, any direction';
+  const rows: { combos: string[]; label: string }[] = [
+    { combos: ['Two-finger scroll'], label: `Trackpad: ${scroll}` },
+    { combos: ['Pinch'], label: 'Trackpad: zoom at the pointer' },
+    { combos: ['Mouse wheel'], label: `Mouse: ${wheel}` },
+    { combos: [`${mod} + scroll`], label: 'Zoom at the pointer' },
+    { combos: ['Shift + wheel'], label: 'Move the view sideways' },
+    { combos: ['Right-drag', 'Middle-drag'], label: 'Move the view, with any tool in hand' },
+  ];
+  if (o.pauseKey) rows.push({ combos: [`Hold ${o.pauseKey} + drag`], label: `Move the view, with any tool in hand (a quick tap of ${o.pauseKey} pauses)` });
+  rows.push(
+    { combos: ['Drag empty space'], label: 'Move the view (Inspect tool)' },
+    { combos: ['W A S D', 'Arrow keys'], label: 'Move the view (hold Shift for faster)' },
+  );
+  const z = [o.zoomIn, o.zoomOut].filter((c): c is string => !!c);
+  if (z.length) rows.push({ combos: z, label: 'Zoom in and out (also the buttons above the map)' });
+  if (o.fit) rows.push({ combos: [o.fit], label: 'Fit the whole tower in view' });
+  rows.push(
+    { combos: ['Minimap'], label: 'Click or drag on it to jump there' },
+    { combos: ['Double-click a person'], label: 'Follow them with the camera' },
+    { combos: ['Touch'], label: 'One finger uses the tool (or moves the view in Inspect); two fingers move and pinch' },
+  );
+  return rows;
+}
+
 // ── key cheat sheet ──
 export function openHelp(ctx: UICtx): void {
   ctx.modal({
-    title: 'Keyboard shortcuts', wide: true, cls: 'help',
+    title: 'Controls and shortcuts', wide: true, cls: 'help',
     body: () => {
       const mac = isMac();
       const groups = new Map<string, { combos: string[]; label: string }[]>();
       const byAction = new Map<ActionId, string[]>();
-      for (const [combo, act] of Object.entries(effectiveKeymap(ctx.app.view.settings.keymap))) {
+      const map = effectiveKeymap(ctx.app.view.settings.keymap);
+      const first = (a: ActionId): string | null => { const c = combosOf(map, a).filter((x) => !HIDDEN_ALIASES.has(x)); return c.length ? c.map((x) => prettyCombo(x, mac)).join(' / ') : null; };
+      // moving around comes first: it is what a new player looks for
+      groups.set('Camera', pointerControls({ mac, wheelMode: ctx.app.view.settings.wheelMode ?? 'auto', pauseKey: combosOf(map, 'pause')[0] ? prettyCombo(combosOf(map, 'pause')[0]!, mac) : null, zoomIn: first('zoomIn'), zoomOut: first('zoomOut'), fit: first('fitTower') }));
+      for (const [combo, act] of Object.entries(map)) {
         if (HIDDEN_ALIASES.has(combo)) continue;
         const arr = byAction.get(act) ?? [];
         arr.push(prettyCombo(combo, mac));
@@ -161,27 +202,20 @@ export function openHelp(ctx: UICtx): void {
       }
       for (const [act, combos] of byAction) {
         const info = ACTIONS[act];
+        if (info.group === 'Camera') continue; // already in the camera list above, with words for the pointer
         const g = groups.get(info.group) ?? [];
         g.push({ combos, label: info.label });
         groups.set(info.group, g);
       }
-      // camera keys are owned by the renderer (held keys), not the action map
-      groups.set('Camera', [
-        { combos: ['W', 'A', 'S', 'D'], label: 'Pan the view (hold Shift for faster)' },
-        { combos: ['Arrow keys'], label: 'Pan the view' },
-        { combos: ['Mouse wheel'], label: 'Zoom to the cursor' },
-        { combos: ['Right-drag'], label: 'Pan, also while building' },
-        { combos: ['Double-click'], label: 'Follow a person with the camera' },
-      ]);
-      const cols = [...groups].map(([g, items]) => h('section', { class: 'keygroup' }, h('h3', { text: g }),
-        h('dl', {}, ...items.flatMap((i) => [h('dt', {}, ...i.combos.flatMap((c, n) => [n ? (g === 'Camera' ? ' ' : ' or ') : '', h('kbd', { text: c })])), h('dd', { text: i.label })]))));
-      return h('div', {}, h('div', { class: 'keys-grid' }, ...cols), h('p', { class: 'note', text: 'On the canvas: drag to pan, drag while building to place a run of rooms, drag the arrow at a lift\'s end (with that lift\'s tool) to stretch it, right-click to drop the tool. With the build palette focused, number keys pick the nth room and the arrow keys move through the list.' }));
+      const cols = [...groups].map(([g, items]) => h('section', { class: `keygroup ${g === 'Camera' ? 'wide' : ''}`.trim(), 'data-group': g }, h('h3', { text: g === 'Camera' ? 'Moving around' : g }),
+        h('dl', {}, ...items.flatMap((i) => [h('dt', {}, ...i.combos.flatMap((c, n) => [n ? ' or ' : '', h('kbd', { text: c })])), h('dd', { text: i.label })]))));
+      return h('div', {}, h('div', { class: 'keys-grid' }, ...cols), h('p', { class: 'note', text: 'Building: click to place one room, drag for a run of rooms or a long lobby, drag a lift up from the lobby; drag past the edge of the screen and the view follows. With a lift\'s tool in hand, drag the arrow at its end to stretch it. Esc or a right-click puts the tool down. With the build palette focused, number keys pick the nth room and the arrow keys move through the list.' }));
     },
   });
 }
 
 // ── key rebinding ──
-const GROUPS: ActionInfoGroup[] = ['Time', 'Tools', 'Panels', 'Build', 'General'];
+const GROUPS: ActionInfoGroup[] = ['Time', 'Tools', 'Panels', 'Build', 'Camera', 'General'];
 type ActionInfoGroup = (typeof ACTIONS)[ActionId]['group'];
 
 export function openKeybindings(ctx: UICtx): void {

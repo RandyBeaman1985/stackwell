@@ -64,8 +64,17 @@ test('build a first tower by mouse: tutorial lobby, lift drag, lift stretch, off
   await newGameViaUi(page, { tutorial: true, seed: '7' });
   await page.keyboard.press('Space');
   await expect(page.locator('.coach-title')).toHaveText('Lay the lobby');
-  // the tutorial frames the street level for the player
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __stackwellRender: Dbg }).__stackwellRender.debug.camera().zoom), { timeout: 5000 }).toBeCloseTo(0.45, 2);
+  // the tutorial frames the street level for the player, zoomed so the whole lobby outline sits between the
+  // build palette and the right rail (not half under the palette)
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __stackwellRender: Dbg }).__stackwellRender.debug.camera().zoom), { timeout: 5000 }).toBeLessThan(0.45);
+  await page.waitForTimeout(1200);
+  const g = await page.evaluate(() => window.__stackwell!.app.view.guide!);
+  const gl = await scr(page, 0, g.x);
+  const gr = await scr(page, 0, g.x + g.w);
+  const pal = (await page.locator('.palette').boundingBox())!;
+  const rail = (await page.locator('.coach').boundingBox())!;
+  expect(gl.x).toBeGreaterThan(pal.x + pal.width);
+  expect(gr.x).toBeLessThan(rail.x);
 
   await look(page, 1, 60);
   await page.locator('.card[data-build="concourse"]').click();
@@ -85,6 +94,9 @@ test('build a first tower by mouse: tutorial lobby, lift drag, lift stretch, off
   await settle(page, 3, 60);
 
   // stretch it by its top end: the status bar explains the gesture and the price
+  // (the offices step put Studio offices in hand, so the palette is on the Work tab now)
+  expect((await view(page)).tool).toEqual({ kind: 'build', id: 'office_s' });
+  await page.locator('.tab[data-cat="transit"]').click();
   await page.locator('.card[data-build="lift_local"]').click();
   const top = await scr(page, 4, 58.5);
   await page.mouse.move(top.x, top.y, { steps: 3 });

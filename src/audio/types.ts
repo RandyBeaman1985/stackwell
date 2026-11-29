@@ -30,6 +30,8 @@ export interface SceneInfo {
   visibleFloorMid: number;
   zoom: number;
   incidentActive: boolean;
+  /** which screen the player is on; the recorded score plays the title track on 'title'. Omitted = 'game'. */
+  screen?: 'title' | 'game';
 }
 
 export interface Volumes { master: number; music: number; sfx: number; ambience: number }

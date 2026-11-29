@@ -141,7 +141,9 @@ test('tutorial advances from real builds and can be skipped', async ({ page }) =
   await page.goto('/');
   await newGameViaUi(page, { tutorial: true });
   await expect(page.locator('.coach-title')).toHaveText('Lay the lobby');
-  await expect(page.locator('.card[data-build="concourse"]')).toHaveClass(/tut-spot/);
+  // the step puts Concourse in hand, and the palette shows it as the real tool (no separate fake highlight)
+  await expect(page.locator('.card[data-build="concourse"]')).toHaveClass(/\bon\b/);
+  expect(await page.evaluate(() => window.__stackwell!.app.view.tool)).toEqual({ kind: 'build', id: 'concourse' });
   await page.evaluate(() => window.__stackwell!.app.run({ type: 'placeRoom', kind: 'concourse', floor: 0, x: 44, w: 30 }, 'ui'));
   await expect(page.locator('.coach-title')).toHaveText('Connect the floors');
   await page.getByRole('button', { name: 'Skip the tutorial' }).click();

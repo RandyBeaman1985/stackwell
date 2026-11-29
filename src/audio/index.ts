@@ -2,11 +2,13 @@ import { Ambience } from './ambience';
 import { buildGraph, duck, ramp, type Graph } from './graph';
 import { Music, type MusicStatus } from './music';
 import { clamp, createRng, type Rng } from './rng';
+import { TrackPlayer, trackFor, type TrackOptions, type TrackStatus } from './tracks';
 import { CUES, makeKit } from './sfx';
 import type { AudioEngine, PlayOpts, SceneInfo, SoundCue, Volumes } from './types';
 
 export type { AudioEngine, PlayOpts, SceneInfo, SoundCue, Volumes } from './types';
 export { ALL_CUES } from './types';
+export type { TrackStatus } from './tracks';
 
 const DEFAULT_VOLUMES: Volumes = { master: 0.8, music: 0.5, sfx: 0.8, ambience: 0.6 };
 /** global cap on simultaneous sfx voices */
@@ -22,6 +24,8 @@ export interface AudioOptions {
   contextFactory?: () => AudioContext | null;
   /** attach one-shot pointer/key listeners that unlock audio (default true) */
   autoUnlock?: boolean;
+  /** recorded-score options (tests); false forces the synthesised score */
+  tracks?: TrackOptions | false;
 }
 
 export interface AudioDebug {
@@ -35,6 +39,10 @@ export interface AudioDebug {
   activeVoices(cue: SoundCue): number;
   totalVoices(): number;
   music(): MusicStatus | null;
+  /** recorded-score player state; null when the synth is the only score */
+  tracks(): TrackStatus | null;
+  /** true while the synthesised score is the one playing */
+  synthActive(): boolean;
   ambienceClinks(): number;
   /** run the music/ambience scheduler once (tests) */
   pump(): void;
@@ -58,6 +66,8 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
   let scene: SceneInfo | null = null;
   let graph: Graph | null = null;
   let music: Music | null = null;
+  let tracks: TrackPlayer | null = null;
+  let synthOn = false;
   let ambience: Ambience | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
   let unlocking: Promise<void> | null = null;
@@ -79,10 +89,13 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
     }
   }
 
+  /** the pause dip applies in game only; the title screen reports paused but should be heard in full */
+  function dipped(): boolean { return !!scene && scene.paused && scene.screen !== 'title'; }
+
   function applyVolumes(immediate = false): void {
     if (!graph) return;
     const g = graph;
-    const paused = scene?.paused ?? false;
+    const paused = dipped();
     const tc = immediate ? 0.005 : 0.08;
     // perceptual-ish curve so mid slider positions are usable
     const curve = (x: number): number => x * x;
@@ -96,9 +109,29 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
   function pump(): void {
     if (!graph || graph.c.state !== 'running') return;
     try {
+      tracks?.pump();
+      syncScore();
       music?.pump();
       ambience?.tick();
     } catch { /* never let audio crash the game */ }
+  }
+
+  /** Which recording the scene wants (title until the first scene says otherwise). */
+  function applyTrack(): void {
+    if (!tracks) return;
+    tracks.setDesired(scene ? trackFor(scene.screen ?? 'game', scene.period) : 'title');
+  }
+
+  /** The synth plays only when there is no recorded score or the wanted recording failed. */
+  function syncScore(): void {
+    if (!graph || !started || !music) return;
+    const want = !tracks || tracks.failed;
+    if (want !== synthOn) {
+      synthOn = want;
+      if (want) music.start(); else music.stop();
+    }
+    // the synth drives the music filter itself; for recordings keep it open, closing it a little while paused
+    if (!synthOn) ramp(graph.musicFilter.frequency, dipped() ? 1800 : 18000, graph.c, 0.5);
   }
 
   function onVisibility(): void {
@@ -116,7 +149,9 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
     started = true;
     ambience?.start();
     if (scene) { ambience?.setScene(scene); music?.setScene(scene); }
-    music?.start();
+    applyTrack();
+    tracks?.start();
+    syncScore();
     applyVolumes(true);
     timer = setInterval(pump, TICK_MS);
     pump();
@@ -132,6 +167,8 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
       const seed = opts.seed ?? ((Date.now() ^ 0x9e3779b9) >>> 0);
       graph = buildGraph(c, createRng(0xa11ce5));
       music = new Music(graph, seed);
+      const topts = opts.tracks === false ? undefined : (opts.tracks ?? {});
+      if (topts && TrackPlayer.supported(c, topts)) tracks = new TrackPlayer(graph, topts);
       ambience = new Ambience(graph);
       sfxRng = createRng(opts.sfxSeed ?? 0x5eed1e);
       graph.env.rng = sfxRng;
@@ -239,12 +276,14 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
     setScene(s: SceneInfo): void {
       if (disposed) return;
       const wasPaused = scene?.paused;
+      const wasTitle = scene?.screen === 'title';
       scene = s;
       if (!graph) return;
       try {
         ambience?.setScene(s);
         music?.setScene(s);
-        if (wasPaused !== s.paused) applyVolumes();
+        applyTrack();
+        if (wasPaused !== s.paused || wasTitle !== (s.screen === 'title')) applyVolumes();
       } catch { /* ignore */ }
     },
 
@@ -267,10 +306,11 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
       if (timer) clearInterval(timer);
       timer = null;
       if (hasDoc) document.removeEventListener('visibilitychange', onVisibility);
-      try { music?.stop(); ambience?.stop(); } catch { /* ignore */ }
+      try { music?.stop(); tracks?.dispose(); ambience?.stop(); } catch { /* ignore */ }
       const c = graph?.c;
       graph = null;
       music = null;
+      tracks = null;
       ambience = null;
       if (c) { try { c.onstatechange = null; void c.close().catch(() => undefined); } catch { /* ignore */ } }
     },
@@ -286,6 +326,8 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
       activeVoices: (cue) => (graph ? liveVoices(cue, graph.c.currentTime).length : 0),
       totalVoices: () => (graph ? totalVoices(graph.c.currentTime) : 0),
       music: () => music?.status ?? null,
+      tracks: () => tracks?.status ?? null,
+      synthActive: () => synthOn,
       ambienceClinks: () => ambience?.clinkCount ?? 0,
       pump,
     },

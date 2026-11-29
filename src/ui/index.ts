@@ -20,6 +20,7 @@ import { createInspector } from './inspector';
 import { createLedgerSheet } from './ledger';
 import { exportFile, importFile, openAbout, openHelp, openMenu, openNewGame, openSaves, openSettings, showGameOver } from './menus';
 import { createMinimap } from './minimap';
+import { createZoomControl } from './zoomctl';
 import { createModalManager } from './modal';
 import { createOverviewSheet } from './overview';
 import { createPalette } from './palette';
@@ -110,6 +111,7 @@ export function createUI(app: App, root: HTMLElement, renderer: Renderer): UIHan
   const status = createStatusBar(ctx);
   const inspector = createInspector(ctx);
   const minimap = createMinimap(ctx);
+  const zoomCtl = createZoomControl(ctx);
   const toasts = createToasts(ctx);
   const banners = createBanners(ctx);
   const tutorial = createTutorial(ctx);
@@ -167,7 +169,7 @@ export function createUI(app: App, root: HTMLElement, renderer: Renderer): UIHan
   // stack, tutorial card, advisor), the inspector in the middle, toasts and the minimap at the bottom.
   // Nothing sits at top centre, so the top floors of the tower stay visible.
   const notices = h('div', { class: 'notices' }, hud.legend, lanternChip.el, banners.el, tutorial.el, advisor.el);
-  const rail = h('div', { class: 'rail' }, notices, inspector.el, h('div', { class: 'rail-bottom' }, toasts.el, minimap.el));
+  const rail = h('div', { class: 'rail' }, notices, inspector.el, h('div', { class: 'rail-bottom' }, toasts.el, zoomCtl.el, minimap.el));
   el.append(palette.el, hud.el, rail, status.el, sheetEl, title.el, modals.el);
   mountTooltip(el);
   // After a mouse click, drop focus from the button so game shortcuts (Space, digits) keep working;
@@ -198,7 +200,7 @@ export function createUI(app: App, root: HTMLElement, renderer: Renderer): UIHan
     const title_ = app.view.screen === 'title';
     el.classList.toggle('is-title', title_);
     title.el.hidden = !title_;
-    for (const p of [palette.el, hud.el, status.el, minimap.el]) p.hidden = title_;
+    for (const p of [palette.el, hud.el, status.el, minimap.el, zoomCtl.el]) p.hidden = title_;
     if (title_) { closeSheet(); }
     if (title_) title.reset?.();
     // Leaving the title: a hidden title button must not keep focus, or the next Space/Enter
@@ -314,7 +316,7 @@ export function createUI(app: App, root: HTMLElement, renderer: Renderer): UIHan
     }
   }
 
-  const panels: Panel[] = [hud, palette, status, inspector, minimap, toasts, banners, tutorial, advisor, lanternChip, title, ...Object.values(sheets)];
+  const panels: Panel[] = [hud, palette, status, inspector, minimap, zoomCtl, toasts, banners, tutorial, advisor, lanternChip, title, ...Object.values(sheets)];
   applyTheme();
   syncScreen();
 
@@ -345,7 +347,7 @@ export function createUI(app: App, root: HTMLElement, renderer: Renderer): UIHan
     el, actions,
     frame(dt) {
       if (app.view.screen === 'game') {
-        hud.frame?.(dt); palette.frame?.(dt); inspector.frame?.(dt); minimap.frame?.(dt); banners.frame?.(dt); tutorial.frame?.(dt); advisor.frame?.(dt); lanternChip.frame?.(dt);
+        hud.frame?.(dt); palette.frame?.(dt); inspector.frame?.(dt); minimap.frame?.(dt); zoomCtl.frame?.(dt); banners.frame?.(dt); tutorial.frame?.(dt); advisor.frame?.(dt); lanternChip.frame?.(dt);
       }
       toasts.frame?.(dt);
     },

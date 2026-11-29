@@ -36,7 +36,13 @@ export function sanitizeSettings(raw: unknown, base: Settings = DEFAULT_SETTINGS
     },
     muted: bool(r['muted'], base.muted),
     ...keymapField(r['keymap']),
+    ...wheelField(r['wheelMode'] === undefined ? base.wheelMode : r['wheelMode']),
   };
+}
+
+/** 'auto' is the default and is not stored; anything unknown falls back to it. */
+function wheelField(raw: unknown): { wheelMode?: 'pan' | 'zoom' } {
+  return raw === 'pan' || raw === 'zoom' ? { wheelMode: raw } : {};
 }
 
 /** A custom keymap equal to the defaults is not stored: `keymap` is only present when the player changed something. */

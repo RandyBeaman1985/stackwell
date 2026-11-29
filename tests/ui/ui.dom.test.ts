@@ -53,14 +53,16 @@ describe('ui shell', () => {
     expect(esc.getAttribute('aria-disabled')).toBe('true');
   });
 
-  it('clicking a card selects the build tool; clicking again or locked cards behave', () => {
+  it('clicking a card selects the build tool; clicking it again keeps it; locked cards behave', () => {
     startGame();
     $<HTMLButtonElement>('.card[data-build="concourse"]').click();
     expect(app.view.tool).toEqual({ kind: 'build', id: 'concourse' });
     expect($('.card[data-build="concourse"]').getAttribute('aria-selected')).toBe('true');
     expect($('.tool-line').textContent).toMatch(/Building: Concourse/);
+    // a second click must not silently put the tool down (players click the highlighted card to "pick" it)
     $<HTMLButtonElement>('.card[data-build="concourse"]').click();
-    expect(app.view.tool.kind).toBe('inspect');
+    expect(app.view.tool).toEqual({ kind: 'build', id: 'concourse' });
+    app.setView({ tool: { kind: 'inspect' } });
     $<HTMLButtonElement>('.card[data-build="escalator"]').click();
     expect(app.view.tool.kind).toBe('inspect');
   });
@@ -146,6 +148,46 @@ describe('ui shell', () => {
     expect(ui.actions.escape()).toBe(false);
   });
 
+  it('settings: the scroll wheel can be set to auto, always pan or always zoom', () => {
+    startGame();
+    ui.actions.openMenu();
+    [...root.querySelectorAll<HTMLButtonElement>('.menu-btn')].find((b) => b.textContent === 'Settings')!.click();
+    const sel = $<HTMLSelectElement>('#set-wheel');
+    expect(sel.value).toBe('auto');
+    expect([...sel.options].map((o) => o.value)).toEqual(['auto', 'pan', 'zoom']);
+    sel.value = 'pan';
+    sel.dispatchEvent(new Event('change'));
+    expect(app.view.settings.wheelMode).toBe('pan');
+    sel.value = 'auto';
+    sel.dispatchEvent(new Event('change'));
+    expect(app.view.settings.wheelMode ?? 'auto').toBe('auto');
+  });
+
+  it('the controls sheet explains trackpad and mouse, hold-Space pan and the zoom keys', () => {
+    startGame();
+    ui.actions.openHelp();
+    const text = $('.dialog.help').textContent ?? '';
+    expect(text).toMatch(/Two-finger scroll/);
+    expect(text).toMatch(/Pinch/);
+    expect(text).toMatch(/Mouse wheel/);
+    expect(text).toMatch(/Hold Space \+ drag/);
+    expect(text).toMatch(/Right-drag/);
+    expect(text).toMatch(/Fit the whole tower/);
+    expect($('.dialog.help [data-group="Camera"]')).toBeTruthy();
+  });
+
+  it('the zoom buttons send camera requests and show the zoom level', () => {
+    startGame();
+    const ops: string[] = [];
+    app.on('camera', (e) => ops.push(e.op));
+    $<HTMLButtonElement>('.zoomctl [data-zoom="zoomIn"]').click();
+    $<HTMLButtonElement>('.zoomctl [data-zoom="zoomOut"]').click();
+    $<HTMLButtonElement>('.zoomctl [data-zoom="fit"]').click();
+    expect(ops).toEqual(['zoomIn', 'zoomOut', 'fit']);
+    tick(1);
+    expect($('[data-testid="zoom-level"]').textContent).toMatch(/^\d+%$/);
+  });
+
   it('settings dialog changes settings live', () => {
     startGame();
     $<HTMLButtonElement>('button[aria-label="Menu"]').click();
@@ -217,6 +259,74 @@ describe('ui shell', () => {
     tick(3);
     expect($('.coach').hidden).toBe(false);
     expect($('.coach-title').textContent).toBe('Lay the lobby');
+  });
+
+  it('each tutorial build step puts its room in hand; the palette shows the real tool, never a fake highlight', () => {
+    startGame();
+    app.sim.apply({ type: 'tutorialFlag', flag: 'tut.active', value: true });
+    tick(3);
+    expect($('.coach-title').textContent).toBe('Lay the lobby');
+    expect(app.view.tool).toEqual({ kind: 'build', id: 'concourse' });
+    expect(app.view.guide).toMatchObject({ floor: 0, builds: ['concourse'] });
+    const card = $('.card[data-build="concourse"]');
+    expect(card.classList.contains('on')).toBe(true);
+    expect(card.classList.contains('tut-point')).toBe(false);
+    // the player puts the tool down on purpose: the palette says Inspect, the card only gets a dashed "pick me" ring
+    app.setView({ tool: { kind: 'inspect' } });
+    tick(3);
+    expect(app.view.tool.kind).toBe('inspect'); // not forced back
+    expect(card.classList.contains('on')).toBe(false);
+    expect(card.getAttribute('aria-selected')).toBe('false');
+    expect(card.classList.contains('tut-point')).toBe(true);
+    expect(card.classList.contains('tut-spot')).toBe(false);
+    // later steps: lift, offices, café each arrive with their own room in hand
+    app.run({ type: 'placeRoom', kind: 'concourse', floor: 0, x: 47, w: 26 }, 'canvas');
+    tick(1);
+    expect($('.coach-title').textContent).toBe('Connect the floors');
+    expect(app.view.tool).toEqual({ kind: 'build', id: 'lift_local' });
+    expect(app.view.guide).toMatchObject({ floor: 0, builds: ['lift_local', 'stairs'] });
+    const lift = app.view.guide!;
+    app.run({ type: 'placeShaft', kind: 'lift_local', x: lift.x, bottom: 0, top: 4 }, 'canvas');
+    tick(1);
+    expect($('.coach-title').textContent).toBe('Open for business');
+    expect(app.view.tool).toEqual({ kind: 'build', id: 'office_s' });
+    const off = app.view.guide!;
+    expect(off).toMatchObject({ floor: 1, builds: ['office_s'] });
+    app.run({ type: 'placeRoom', kind: 'office_s', floor: 1, x: off.x }, 'canvas');
+    app.run({ type: 'placeRoom', kind: 'office_s', floor: 1, x: off.x + 6 }, 'canvas');
+    tick(1);
+    expect($('.coach-title').textContent).toBe('Feed your workers');
+    expect(app.view.tool).toEqual({ kind: 'build', id: 'cafe' });
+    const cafe = app.view.guide!;
+    app.run({ type: 'placeRoom', kind: 'cafe', floor: cafe.floor, x: cafe.x }, 'canvas');
+    tick(1);
+    // a step that does not build (watch the rush, click a person) puts the last room down
+    expect($('.coach-title').textContent).toBe('Watch the first rush');
+    expect(app.view.tool.kind).toBe('inspect');
+    expect(app.view.guide ?? null).toBeNull();
+  });
+
+  it('an idle Inspect (nothing selected) during a build step is re-armed, unless the player dropped the tool', () => {
+    startGame();
+    app.sim.apply({ type: 'tutorialFlag', flag: 'tut.active', value: true });
+    tick(3);
+    app.run({ type: 'placeRoom', kind: 'concourse', floor: 0, x: 47, w: 26 }, 'canvas');
+    tick(1);
+    expect(app.view.tool).toEqual({ kind: 'build', id: 'lift_local' });
+    // the player drops it (Esc / right-click / Inspect): respected, the outline still builds on a press
+    app.setView({ tool: { kind: 'inspect' } });
+    tick(3);
+    expect(app.view.tool.kind).toBe('inspect');
+    // the game reloaded into the same step with Inspect in hand: idle, so the step's room comes back
+    app.emit({ type: 'simReplaced' });
+    tick(2);
+    expect(app.view.tool).toEqual({ kind: 'build', id: 'lift_local' });
+    // but not while the player is looking at something they clicked
+    app.setView({ tool: { kind: 'inspect' } });
+    tick(1);
+    app.setView({ selection: { kind: 'room', id: app.sim.state.rooms[0]!.id } });
+    tick(3);
+    expect(app.view.tool.kind).toBe('inspect');
   });
 
   it('the tutorial can be skipped after confirming', async () => {

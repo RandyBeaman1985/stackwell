@@ -174,6 +174,14 @@ select.input option { background: var(--bg-solid); color: var(--text); }
 .coach-dots .dot { width: 0.4rem; height: 0.4rem; border-radius: 50%; background: rgba(255, 255, 255, 0.22); }
 .coach-dots .dot.done { background: var(--good); }
 .coach-dots .dot.now { background: var(--accent); box-shadow: 0 0 0 2px rgba(242, 184, 75, 0.35); }
+/* A sideways two-finger swipe on a Mac trackpad must never turn into the browser's back/forward gesture
+   (that would leave the game mid-tower), and a scroll that reaches the end of a panel must not bounce the page. */
+html, body { overscroll-behavior: none; }
+
+/* tutorial "pick this" ring on a build card or tab: dashed, no fill, clearly not the selected (.on) look */
+.tut-point { position: relative; z-index: 4; outline: 2px dashed var(--accent-strong) !important; outline-offset: 2px; animation: point 1.2s ease-in-out infinite; }
+@keyframes point { 50% { outline-color: transparent; } }
+[data-reduced-motion="true"] .tut-point { animation: none; }
 .tut-spot { position: relative; z-index: 4; outline: 2px solid var(--accent-strong) !important; outline-offset: 2px; box-shadow: 0 0 0 5px rgba(242, 184, 75, 0.28), 0 0 1.2rem rgba(242, 184, 75, 0.55) !important; animation: spot 1.4s ease-in-out infinite; }
 @keyframes spot { 50% { box-shadow: 0 0 0 8px rgba(242, 184, 75, 0.12), 0 0 1.6rem rgba(242, 184, 75, 0.7); } }
 
@@ -355,6 +363,10 @@ select.input option { background: var(--bg-solid); color: var(--text); }
 
 /* ── minimap ── */
 .minimap { position: relative; width: 10.5rem; padding: 0.35rem; }
+.zoomctl { display: flex; align-items: center; gap: 0.2rem; width: 10.5rem; margin-bottom: 0.35rem; padding: 0.2rem; }
+.zoomctl .zc-btn { flex: none; }
+.zoomctl .zc-btn[data-zoom="fit"] { margin-left: auto; }
+.zc-level { flex: 1; text-align: center; font-size: var(--fs-xs); font-weight: 800; color: var(--text-dim); }
 .minimap-label { position: absolute; left: 0.8rem; top: 0.5rem; font-size: 0.66rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.1em; color: #fff; text-shadow: 0 1px 2px #000; pointer-events: none; z-index: 1; }
 .minimap-canvas { display: block; width: 100%; border-radius: var(--r-md); cursor: crosshair; touch-action: none; }
 
@@ -454,6 +466,7 @@ input[type="range"] { appearance: none; height: 0.5rem; border-radius: var(--r-p
 input[type="range"]::-webkit-slider-thumb { appearance: none; width: 1.1rem; height: 1.1rem; border-radius: 50%; background: var(--accent); border: 2px solid var(--accent-ink); }
 input[type="range"]::-moz-range-thumb { width: 1.1rem; height: 1.1rem; border-radius: 50%; background: var(--accent); border: 2px solid var(--accent-ink); }
 .keys-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); }
+.keygroup.wide { grid-column: 1 / -1; }
 .keygroup h3 { font-size: var(--fs-sm); color: var(--accent-strong); margin-bottom: 0.4rem; text-transform: uppercase; letter-spacing: 0.08em; }
 .keygroup dl { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 0.8rem; align-items: center; font-size: var(--fs-sm); }
 .keygroup dt { text-align: right; white-space: nowrap; }

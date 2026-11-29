@@ -57,6 +57,7 @@ export class FakeContext {
     return new FakeNode('comp', this, { threshold: -24, knee: 30, ratio: 12, attack: 0.003, release: 0.25 });
   }
   createAnalyser() { return new FakeNode('analyser', this); }
+  createMediaElementSource(el: unknown) { const n = new FakeNode('mediasrc', this); n.el = el; return n; }
   createStereoPanner() { return new FakeNode('panner', this, { pan: 0 }); }
   createDelay() { return new FakeNode('delay', this, { delayTime: 0 }); }
   createBuffer(channels: number, length: number, sampleRate: number) {

@@ -153,6 +153,7 @@ export function buildScene(sim: Sim, view: Readonly<ViewState>, vp: Viewport | n
     visibleBusyFood: busyFood,
     visibleFloorMid: (f0 + f1) / 2,
     zoom: vp?.zoom ?? 1,
+    screen: view.screen,
     incidentActive: s.incidents.some((i) => i.kind === 'fire' || i.kind === 'outage' || i.kind === 'breakdown' || i.kind === 'pipe'),
   };
 }

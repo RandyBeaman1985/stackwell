@@ -115,7 +115,9 @@ const musicLabel = $('music');
 function frame(): void {
   meter.style.width = `${Math.min(100, rms() * 400)}%`;
   const m = engine.debug.music();
-  if (m) musicLabel.textContent = `music: ${m.mood} / ${m.progression} / bar ${m.bar} / ${m.bpm.toFixed(0)} bpm`;
+  const t = engine.debug.tracks();
+  if (t && !engine.debug.synthActive()) musicLabel.textContent = `music: recording ${t.leader ?? t.desired ?? '-'}${t.failed.length ? ` (failed: ${t.failed.join(', ')})` : ''}`;
+  else if (m) musicLabel.textContent = `music: synth ${m.mood} / ${m.progression} / bar ${m.bar} / ${m.bpm.toFixed(0)} bpm`;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

@@ -27,4 +27,17 @@ describe('settings', () => {
     expect(loadSettings(null)).toEqual(DEFAULT_SETTINGS);
     expect(saveSettings(null, DEFAULT_SETTINGS)).toBe(false);
   });
+
+  it('scroll wheel mode: optional, auto by default (not stored), unknown values fall back to auto', () => {
+    expect(sanitizeSettings({}).wheelMode).toBeUndefined();
+    expect(sanitizeSettings({ wheelMode: 'pan' }).wheelMode).toBe('pan');
+    expect(sanitizeSettings({ wheelMode: 'zoom' }).wheelMode).toBe('zoom');
+    expect(sanitizeSettings({ wheelMode: 'auto' })).toEqual(DEFAULT_SETTINGS);
+    expect(sanitizeSettings({ wheelMode: 'sideways' }).wheelMode).toBeUndefined();
+    // a patch without the field keeps the player's choice
+    expect(sanitizeSettings({ muted: true }, { ...DEFAULT_SETTINGS, wheelMode: 'pan' }).wheelMode).toBe('pan');
+    const st = new MemoryStorage();
+    saveSettings(st, sanitizeSettings({ wheelMode: 'zoom' }));
+    expect(loadSettings(st).wheelMode).toBe('zoom');
+  });
 });

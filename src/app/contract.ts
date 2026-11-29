@@ -35,6 +35,12 @@ export interface Settings {
    * the keys; absent = the defaults in keymap.ts. Combos look like `mod+shift+z`, `space`, `shift+digit1`.
    */
   keymap?: Record<string, string>;
+  /**
+   * What an unmodified scroll on the tower does (additive, optional; absent = 'auto'). 'auto' tells the
+   * devices apart: two-finger trackpad scroll pans, a notched mouse wheel zooms at the cursor. 'pan' and
+   * 'zoom' force one behaviour. Pinch and Ctrl/Cmd + scroll always zoom; Shift + wheel always pans sideways.
+   */
+  wheelMode?: 'auto' | 'pan' | 'zoom';
 }
 
 /** Mood colours. Renderer and UI must both read them from here. */
@@ -67,7 +73,13 @@ export interface ViewState {
    * region and a label. `floor` is the bottom floor, `h` the number of floors it spans (usually 1), `x`/`w` in tiles.
    * Set by the UI's tutorial, cleared (null) when the step completes or the tutorial ends.
    */
-  guide?: { floor: number; x: number; w: number; h: number; label: string } | null;
+  guide?: { floor: number; x: number; w: number; h: number; label: string; builds?: BuildableId[] } | null;
+  /**
+   * Hold-to-pan (additive, optional). The key handler sets 'held' while the pause key (Space) is down; the
+   * renderer turns a left-drag into a pan while it is held and marks it 'used', and then releasing the key
+   * does not pause. Only a press with no drag toggles pause. null / absent = not held.
+   */
+  panHold?: 'held' | 'used' | null;
   settings: Settings;
 }
 
@@ -78,6 +90,7 @@ export type AppEvent =
   | { type: 'command'; result: CommandResult; source: 'canvas' | 'ui' | 'key' }
   | { type: 'toast'; text: string; severity: 'info' | 'good' | 'warn' | 'bad' }
   | { type: 'jumpTo'; floor: number; x: number } // UI asks renderer to centre the camera
+  | { type: 'camera'; op: 'zoomIn' | 'zoomOut' | 'fit' } // zoom keys / zoom buttons / "fit the tower" (additive)
   | { type: 'saved'; slot: string };
 
 export interface SaveSlotInfo {
