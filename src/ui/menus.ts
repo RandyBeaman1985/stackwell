@@ -37,6 +37,9 @@ export function importFile(ctx: UICtx): void {
     if (f.size > 64 * 1024 * 1024) { ctx.toast('That file is too large to be a Stackwell save.', 'bad'); return; }
     let text = '';
     try { text = await f.text(); } catch { ctx.toast('Could not read that file.', 'bad'); return; }
+    // like Load: a running tower is only replaced once the player says so
+    const running = ctx.app.view.screen === 'game' && !ctx.sim().state.gameOver;
+    if (running && !(await ctx.confirm({ title: 'Import this tower?', body: `Your current tower is replaced by the one in “${f.name}”. Anything since your last save is lost.`, confirmLabel: 'Import it' }))) return;
     if (ctx.app.importSave(text)) ctx.closeAllModals();
   });
   input.click();
@@ -297,7 +300,11 @@ export function openAbout(ctx: UICtx): void {
     body: () => h('div', { class: 'about' },
       h('p', { text: 'Stackwell is an original tower-management game about the thing every tall building lives or dies by: how people move up and down it.' }),
       h('p', { text: 'Build floor by floor, keep the lifts quick, and grow through a ladder of city charters.' }),
-      h('ul', {}, h('li', { text: 'Rooms and people were modelled and rendered in Blender.' }), h('li', { text: 'Every sound and the music are synthesised live in your browser. There are no audio files.' }), h('li', { text: 'The simulation is deterministic: the same seed and the same commands always give the same tower.' })),
+      h('ul', {},
+        h('li', { text: 'Rooms and people were modelled and rendered in Blender.' }),
+        h('li', { text: 'The music (five recorded tracks) and the recorded crowd ambience of the lobby, offices, café and stairs were made with ElevenLabs for this game.' }),
+        h('li', { text: 'Sound effects are synthesised live in your browser, and a synthesised score stands in if a recording cannot be loaded.' }),
+        h('li', { text: 'The simulation is deterministic: the same seed and the same commands always give the same tower.' })),
       h('p', { class: 'dim', text: 'Version 0.1.0' })),
   });
 }
@@ -305,11 +312,9 @@ export function openAbout(ctx: UICtx): void {
 // ── pause menu ──
 export function openMenu(ctx: UICtx): void {
   const { app } = ctx;
-  const wasPaused = app.view.paused;
-  app.setView({ paused: true });
+  // the dialog layer pauses the game while any dialog is open and restores it afterwards
   ctx.modal({
     title: 'Paused', cls: 'menu',
-    onClose: () => { if (app.view.screen === 'game') app.setView({ paused: wasPaused }); },
     body: (close) => {
       const item = (label: string, ic: Parameters<typeof icon>[0], fn: () => void, cls = ''): HTMLElement => {
         const b = h('button', { class: `btn menu-btn ${cls}`.trim(), type: 'button' }, icon(ic), h('span', { text: label }));
@@ -334,6 +339,7 @@ export function openMenu(ctx: UICtx): void {
 }
 
 // ── new tower ──
+const MAX_SEED = 4_294_967_295;
 const NAMES = ['Marigold Tower', 'Lantern Court', 'Stackwell One', 'Juniper Heights', 'The Kettle Works', 'Copperline Tower', 'Harbourlight', 'Saffron Spire', 'Quill & Anvil', 'Little Lighthouse'];
 
 export function openNewGame(ctx: UICtx, tutorialDefault: boolean): void {
@@ -366,7 +372,8 @@ export function openNewGame(ctx: UICtx, tutorialDefault: boolean): void {
       form.addEventListener('submit', (e) => {
         e.preventDefault();
         const s = seed.value.trim();
-        if (s && !/^\d{1,10}$/.test(s)) { setText(err, 'The seed must be a whole number, up to 10 digits.'); seed.focus(); return; }
+        // seeds are 32-bit: a bigger number would silently wrap round to a different city
+        if (s && (!/^\d{1,10}$/.test(s) || Number(s) > MAX_SEED)) { setText(err, `The seed must be a whole number from 0 to ${MAX_SEED}.`); seed.focus(); return; }
         const n = name.value.trim() || 'Stackwell Tower';
         ctx.closeAllModals();
         app.newGame({ name: n, difficulty: diff, ...(s ? { seed: Number(s) } : {}) });

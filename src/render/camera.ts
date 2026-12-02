@@ -143,6 +143,41 @@ export function towerFrame(
   return { cx: ((x0 + x1) / 2) * tilePx, cy: -((lo + f1) / 2 + 2) * floorPx, zoom };
 }
 
+/** Screen margins (CSS px) covered by the game's chrome: HUD on top, build palette on the left, status bar below. */
+export interface SafeArea { l: number; t: number; r: number; b: number }
+
+/** Below this zoom room art is not legible: a new or loaded game never starts further out than this. */
+export const LEGIBLE_ZOOM = 0.2;
+
+/**
+ * Camera centre and zoom that frame the tower in the part of the screen the chrome leaves open. `whole` frames
+ * everything (the Fit button, the charter fireworks); otherwise, when the whole tower would need a zoom too far out
+ * to read the rooms, it frames the bottom of the tower (lobby and street at the bottom of the open area) at
+ * LEGIBLE_ZOOM instead: that is where a new or loaded game is played from, and the minimap shows the rest.
+ */
+export function safeFrame(
+  rooms: readonly { x: number; w: number; floor: number; h: number }[],
+  shafts: readonly { x: number; w: number; bottom: number; top: number }[],
+  viewW: number, viewH: number, safe: SafeArea, tilePx: number, floorPx: number, lotW: number, maxZoom: number, whole: boolean,
+): { cx: number; cy: number; zoom: number } {
+  // never let the chrome eat more than 45% of either axis (narrow windows)
+  const l = Math.min(safe.l, viewW * 0.45), r = Math.min(safe.r, viewW * 0.2);
+  const t = Math.min(safe.t, viewH * 0.3), b = Math.min(safe.b, viewH * 0.2);
+  const aw = Math.max(120, viewW - l - r);
+  const ah = Math.max(120, viewH - t - b);
+  const sx = l + aw / 2;
+  const sy = t + ah / 2;
+  const f = towerFrame(rooms, shafts, aw, ah, tilePx, floorPx, lotW, maxZoom);
+  if (whole || f.zoom >= LEGIBLE_ZOOM || (!rooms.length && !shafts.length)) {
+    return { cx: f.cx - (sx - viewW / 2) / f.zoom, cy: f.cy - (sy - viewH / 2) / f.zoom, zoom: f.zoom };
+  }
+  const z = Math.min(maxZoom, LEGIBLE_ZOOM);
+  // world y just below the street (the top of the first basement) sits at the bottom of the open area
+  const groundY = 0.55 * floorPx;
+  const groundS = t + ah - 8;
+  return { cx: f.cx - (sx - viewW / 2) / z, cy: groundY - (groundS - viewH / 2) / z, zoom: z };
+}
+
 /** Clamp a camera centre so the viewport stays inside `bounds` (centred when the view is bigger). */
 export function clampCenter(cx: number, cy: number, zoom: number, viewW: number, viewH: number, b: Rect): { cx: number; cy: number } {
   const hw = viewW / (2 * zoom);
@@ -185,6 +220,16 @@ export class Camera {
   private followTarget: { x: number; y: number } | null = null;
   /** true while the user holds a drag (suppresses inertia decay and clamps softly). */
   dragging = false;
+  /**
+   * Called at the end of `update()` whenever the view has moved or zoomed since the last call, whatever
+   * moved it (easing, inertia, keys, follow, or a direct change between frames). The renderer draws right
+   * after `update()`, so whatever sits under a still pointer (the build ghost, a drag's far end) can be
+   * brought up to date in the same frame instead of one frame late.
+   */
+  onMove: (() => void) | null = null;
+  private seenCx = Number.NaN;
+  private seenCy = Number.NaN;
+  private seenZoom = Number.NaN;
 
   constructor(o: CameraOptions) {
     this.viewW = o.viewW;
@@ -201,6 +246,15 @@ export class Camera {
     this.targetZoom = this.clampZoom(this.targetZoom);
     this.zoom = this.clampZoom(this.zoom);
     this.clamp();
+  }
+
+  /** Count of camera commands (zoom, pan, fling, centre): lets a caller tell whether anyone moved the view since. */
+  commands = 0;
+
+  /** Is the camera gliding, zooming, panning by key or inertia, or following someone (i.e. somebody is driving it)? */
+  get busy(): boolean {
+    return this.ease !== null || this.targetZoom !== this.zoom || this.hasAnchor || this.vx !== 0 || this.vy !== 0
+      || this.kvx !== 0 || this.kvy !== 0 || this.keyX !== 0 || this.keyY !== 0 || this.followTarget !== null;
   }
 
   clampZoom(z: number): number {
@@ -232,6 +286,7 @@ export class Camera {
 
   /** Request a zoom change anchored at a screen point (wheel / pinch). `factor` multiplies the target zoom. */
   zoomAt(sx: number, sy: number, factor: number, instant = false): void {
+    this.commands++;
     this.targetZoom = this.clampZoom(this.targetZoom * factor);
     this.anchorSx = sx;
     this.anchorSy = sy;
@@ -241,6 +296,7 @@ export class Camera {
   }
 
   setZoom(z: number): void {
+    this.commands++;
     this.targetZoom = this.clampZoom(z);
     this.hasAnchor = false;
     this.zoom = this.targetZoom;
@@ -259,6 +315,7 @@ export class Camera {
 
   /** Pan by a screen-space delta (drag). Cancels easing/follow, records inertia. */
   panBy(dxScreen: number, dyScreen: number): void {
+    this.commands++;
     this.cx -= dxScreen / this.zoom;
     this.cy -= dyScreen / this.zoom;
     this.ease = null;
@@ -267,6 +324,7 @@ export class Camera {
   }
 
   fling(vxScreen: number, vyScreen: number): void {
+    this.commands++;
     this.vx = -vxScreen / this.zoom;
     this.vy = -vyScreen / this.zoom;
   }
@@ -277,6 +335,7 @@ export class Camera {
   }
 
   centerOn(wx: number, wy: number, zoom?: number, instant = false): void {
+    this.commands++;
     this.followTarget = null;
     this.vx = this.vy = 0;
     const z = zoom !== undefined ? this.clampZoom(zoom) : null;
@@ -365,6 +424,12 @@ export class Camera {
       if (Math.hypot(this.vx, this.vy) * this.zoom < 8) this.vx = this.vy = 0;
     }
     this.clamp();
+    if (this.cx !== this.seenCx || this.cy !== this.seenCy || this.zoom !== this.seenZoom) {
+      this.seenCx = this.cx;
+      this.seenCy = this.cy;
+      this.seenZoom = this.zoom;
+      this.onMove?.();
+    }
   }
 
 }

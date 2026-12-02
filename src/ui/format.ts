@@ -102,3 +102,16 @@ export function dateLabel(tick: number): string {
 
 export const TIER_NAME = ['Original fit-out', 'Refreshed', 'Refitted', 'Signature fit-out'] as const;
 export const GRADE_LABEL: Record<string, string> = { none: 'No medal', bronze: 'Bronze', silver: 'Silver', gold: 'Gold' };
+
+/** Lower case without accents, for searches: "cafe" finds the Café. */
+export const foldText = (t: string): string => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/**
+ * The demolish confirm's line about the floor: where the room or lift holds up something, its floor stays behind as
+ * bare floor. Empty when nothing would stay. Starts with a space, to append after a sentence.
+ */
+export function keptFloorNote(k: { tiles: number; above: boolean; below: boolean }): string {
+  if (!k.tiles) return '';
+  if (k.below && !k.above) return ' The floor stays to hold up the basement below; it clears away by itself once nothing hangs from it.';
+  return ' The floor stays to hold up what is above; it clears away by itself once nothing rests on it.';
+}

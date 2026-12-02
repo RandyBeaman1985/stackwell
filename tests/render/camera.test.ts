@@ -23,6 +23,49 @@ describe('camera', () => {
     expect(back.x).toBeCloseTo(c.cx + 100);
   });
 
+  it('onMove fires after any frame that moved the view (easing, keys, a direct change), and not when still', () => {
+    const c = mk();
+    let n = 0;
+    c.onMove = () => { n++; };
+    c.update(16);
+    expect(n).toBe(1); // first frame: the view is new to the listener
+    c.update(16);
+    expect(n).toBe(1); // still
+    c.cx += 10; // a direct change between frames (auto-scroll, centerOn instant)
+    c.update(16);
+    expect(n).toBe(2);
+    c.keyX = 1; // key pan glides the view every frame
+    for (let i = 0; i < 5; i++) c.update(16);
+    expect(n).toBe(7);
+    c.stopKeys();
+    c.update(16);
+    const m = n;
+    c.update(16);
+    expect(n).toBe(m);
+    c.zoomAt(100, 100, 1.5); // the zoom eases over several frames: each one is reported
+    for (let i = 0; i < 4; i++) c.update(16);
+    expect(n).toBe(m + 4);
+  });
+
+  it('a wheel zoom keeps the pointed world point fixed on every frame of the ease, not just at the end', () => {
+    const c = mk();
+    const before = c.toWorld(250, 180);
+    c.zoomAt(250, 180, 1.18);
+    c.zoomAt(250, 180, 1.18);
+    let last = c.zoom;
+    for (let i = 0; i < 30; i++) {
+      c.update(16);
+      const w = c.toWorld(250, 180);
+      expect(Math.abs(w.x - before.x)).toBeLessThan(1e-6);
+      expect(Math.abs(w.y - before.y)).toBeLessThan(1e-6);
+      // smooth: never more than a fraction of the remaining step in one frame, and never backwards
+      expect(c.zoom).toBeGreaterThanOrEqual(last);
+      expect(c.zoom / last).toBeLessThan(1.18);
+      last = c.zoom;
+    }
+    expect(c.zoom).toBeCloseTo(0.5 * 1.18 * 1.18, 3);
+  });
+
   it('zooms to the cursor: the world point under the pointer stays put', () => {
     const c = mk();
     const before = c.toWorld(250, 180);

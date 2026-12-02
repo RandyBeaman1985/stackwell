@@ -12,7 +12,8 @@ import { tidyMoney } from '../app/money';
 const GRADE_TONE: Record<LanternGrade, 'dim' | 'warn' | 'info' | 'good'> = { none: 'dim', bronze: 'warn', silver: 'info', gold: 'good' };
 
 /** The grade a score earns, from the thresholds the sim reports. Pure, for the track and tests. */
-export function gradeFor(score: number, t: { bronze: number; silver: number; gold: number }): LanternGrade {
+export function gradeFor(raw: number, t: { bronze: number; silver: number; gold: number }): LanternGrade {
+  const score = Math.round(raw); // the number the player sees decides the grade
   return score >= t.gold ? 'gold' : score >= t.silver ? 'silver' : score >= t.bronze ? 'bronze' : 'none';
 }
 
@@ -107,7 +108,7 @@ export function createLanternSheet(ctx: UICtx): SheetPanel {
     patch(marks, `${r.thresholds.bronze}.${r.thresholds.silver}.${r.thresholds.gold}`, () => (['bronze', 'silver', 'gold'] as const).map((k) =>
       h('span', { class: `lt-mark ${k}`, style: `left:${r.thresholds[k]}%` }, h('span', { class: 'lt-mark-label', text: `${GRADE_LABEL[k]} ${r.thresholds[k]}` }))));
     const next = g === 'gold' ? null : g === 'silver' ? r.thresholds.gold : g === 'bronze' ? r.thresholds.silver : r.thresholds.bronze;
-    setText(scoreNote, next === null ? 'Gold. Hold it until the festival ends.' : `${Math.max(1, Math.ceil(next - r.score))} more points for ${GRADE_LABEL[gradeFor(next, r.thresholds)]}. Silver or gold earns the charter.`);
+    setText(scoreNote, next === null ? 'Gold. Hold it until the festival ends.' : `${Math.max(1, next - score)} more points for ${GRADE_LABEL[gradeFor(next, r.thresholds)]}. Silver or gold earns the charter.`);
     hours.hidden = r.samples.length === 0;
     patch(hours, r.samples.map((s) => Math.round(s)).join(','), () => r.samples.map((s, i) => badge(`Hour ${i + 1}: ${Math.round(s)}`, GRADE_TONE[gradeFor(s, r.thresholds)])));
 

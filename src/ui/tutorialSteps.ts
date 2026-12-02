@@ -2,8 +2,9 @@
 import type { ViewState } from '../app/contract';
 import type { BuildableId, Sim } from '../sim';
 import { ROOM_DEFS } from '../sim';
+import { CHARTER_NAMES } from '../sim/constants';
 
-export interface TutCtx { sim: Sim; view: Readonly<ViewState> }
+export interface TutCtx { sim: Sim; view: Readonly<ViewState>; /** the open side sheet (ledger, charter...), if the UI knows it */ sheet?: string | null }
 
 /** A tile rectangle for the renderer to outline (ViewState.guide). */
 export type Guide = NonNullable<ViewState['guide']>;
@@ -34,11 +35,21 @@ export const FLAG_SKIPPED = 'tut.skipped';
 /** the player chose "keep learning" at the end of the first tower: the optional chapters follow */
 export const FLAG_MORE = 'tut.more';
 export const stepFlag = (id: string): string => `tut.done.${id}`;
+/** an optional lesson the player put off because its rooms are still locked: it comes back once they unlock */
+export const laterFlag = (id: string): string => `tut.later.${id}`;
 
 /** Width of the lobby the first step outlines. */
 export const LOBBY_W = 26;
 
 const count = (sim: Sim, ...kinds: string[]): number => sim.state.rooms.filter((r) => kinds.includes(r.kind)).length;
+
+/** Money the tower has made so far: rent owed by tenants (collected on Monday) plus every sale, night and ticket. */
+function earnings(sim: Sim): { owed: number; taken: number } {
+  const l = sim.state.ledger.lifetime;
+  const taken = l.rent + l.hotel + l.sales + l.gym + l.tickets + l.parking + l.clinic;
+  const owed = sim.state.rooms.reduce((a, r) => a + r.accrued, 0);
+  return { owed, taken };
+}
 
 
 // ───────────────────────────── where to build: tile rectangles for the on-canvas guide ─────────────────────────────
@@ -70,6 +81,25 @@ const guideFor = (sim: Sim, kind: BuildableId, floor: number, n: number, label: 
   const x = findSpot(sim, kind, floor, n, l ? (l.x0 + l.x1) / 2 : 60);
   return x === null ? null : { floor, x, w: ROOM_DEFS[kind].w * n, h: 1, label };
 };
+
+/** True for an optional lesson that builds something the charter does not allow yet. */
+export function lessonLocked(sim: Sim, s: TutorialStep): boolean {
+  return !!s.chapter && !!s.build?.length && s.build.every((id) => ROOM_DEFS[id].charter > sim.state.charter.level);
+}
+
+/** Copy for a lesson whose room is still locked: say plainly what unlocks it, and that the lesson will wait. */
+function lockedLesson(sim: Sim, kind: BuildableId, text: string): string {
+  const def = ROOM_DEFS[kind];
+  if (def.charter <= sim.state.charter.level) return text;
+  return `${def.name}s unlock with charter ${def.charter}, ${CHARTER_NAMES[def.charter] ?? ''}. The Charter panel (C) shows what is still missing. `
+    + 'You can carry on now: "Skip this lesson for now" puts it aside, and it comes back here as soon as they unlock.';
+}
+
+/** Lessons put aside until their rooms unlock (and still locked). */
+export function waitingLessons(sim: Sim): TutorialStep[] {
+  const t = sim.state.tutorial;
+  return CHAPTERS.filter((s) => t[laterFlag(s.id)] && !t[stepFlag(s.id)] && lessonLocked(sim, s));
+}
 
 /** Where the first lift could go: two tiles near the middle of the lobby, starting on the ground floor. */
 function liftGuide(sim: Sim): Guide | null {
@@ -140,10 +170,17 @@ export const STEPS: TutorialStep[] = [
     check: ({ view }) => view.selection?.kind === 'person',
   },
   {
-    id: 'rent', title: 'Your first rent day',
-    text: 'Rent is collected on Monday at 06:00. Run time at 4x (key 3) and watch the cash. Then open the Ledger (F) for the full breakdown.',
+    // a new tower starts on Monday just after rent day, so waiting for the first collection would take a game week:
+    // the lesson pays off as soon as there is money to look at (rent owed, or the café's first sales) in the Ledger
+    id: 'rent', title: 'Your first income',
+    text: 'Tenants owe rent from the day they move in, and it is collected every Monday at 06:00. The café earns on every sale. Run time at 4x (key 3) until money comes in, then open the Ledger (F) to see where it comes from.',
     spot: ['[data-tut="speed"]', '[data-tut="ledger"]'],
-    check: ({ sim }) => sim.state.ledger.lifetime.rent > 0,
+    liveText: ({ sim }) => {
+      const e = earnings(sim);
+      if (e.owed + e.taken < 1) return 'Tenants owe rent from the day they move in, and it is collected every Monday at 06:00. The café earns on every sale. Run time at 4x (key 3) until money comes in.';
+      return `Money is coming in: ${e.taken >= 1 ? `$${Math.round(e.taken).toLocaleString('en-US')} taken so far` : 'nothing taken yet'}${e.owed >= 1 ? `, and $${Math.round(e.owed).toLocaleString('en-US')} of rent owed, collected on Monday at 06:00` : ''}. Open the Ledger (F) to see where it comes from.`;
+    },
+    check: ({ sim, sheet }) => sim.state.ledger.lifetime.rent > 0 || (sheet === 'ledger' && (() => { const e = earnings(sim); return e.owed + e.taken >= 1; })()),
   },
   {
     id: 'finish', title: 'You are running a tower',
@@ -189,6 +226,7 @@ export const CHAPTERS: TutorialStep[] = [
     id: 'ch-hotel', chapter: true, title: 'Hotel rooms',
     text: 'Guests pay per night and check in from mid-afternoon. Guest rooms are in your hand: build two inside the outline near your lift (they are in the Stay tab too). Remember: guests leave rooms dirty.',
     build: ['hotel_room'], focusFloor: 2,
+    liveText: ({ sim }) => lockedLesson(sim, 'hotel_room', 'Guests pay per night and check in from mid-afternoon. Guest rooms are in your hand: build two inside the outline near your lift (they are in the Stay tab too). Remember: guests leave rooms dirty.'),
     guide: ({ sim }) => {
       const n = Math.max(1, 2 - count(sim, 'hotel_room'));
       return besideLift(sim, 'hotel_room', 2, n, 'Guest rooms here') ?? besideLift(sim, 'hotel_room', 1, n, 'Guest rooms here');
@@ -199,12 +237,20 @@ export const CHAPTERS: TutorialStep[] = [
     id: 'ch-linen', chapter: true, title: 'Add a linen room',
     text: 'Cleaners need a Linen room within six floors of the guest rooms, or the rooms stay dirty and guests leave unhappy. A Linen room is in your hand: click inside the outline (it is in the Services tab too).',
     build: ['housekeeping'], focusFloor: 2,
+    liveText: ({ sim }) => lockedLesson(sim, 'housekeeping', 'Cleaners need a Linen room within six floors of the guest rooms, or the rooms stay dirty and guests leave unhappy. A Linen room is in your hand: click inside the outline (it is in the Services tab too).'),
     guide: ({ sim }) => besideLift(sim, 'housekeeping', 1, 1, 'A linen room here') ?? besideLift(sim, 'housekeeping', 2, 1, 'A linen room here'),
     check: ({ sim }) => count(sim, 'housekeeping') >= 1,
   },
   {
     id: 'chdone', chapter: true, title: 'That is the whole course',
     text: 'You know the loop: build, watch the queues, read the moods, adjust rents, grow. The Charter panel (C) always shows the next goal. Good luck!',
+    liveText: ({ sim }) => {
+      const wait = waitingLessons(sim);
+      const base = 'You know the loop: build, watch the queues, read the moods, adjust rents, grow. The Charter panel (C) always shows the next goal.';
+      if (!wait.length) return `${base} Good luck!`;
+      const lv = Math.min(...wait.flatMap((s) => (s.build ?? []).map((id) => ROOM_DEFS[id].charter)));
+      return `${base} ${wait.length === 1 ? 'One lesson is' : `${wait.length} lessons are`} waiting for charter ${lv} (${wait.map((s) => s.title).join(', ')}): ${wait.length === 1 ? 'it comes' : 'they come'} back here once it is earned. Press Done to end the course now instead.`;
+    },
     manual: true,
     check: () => false,
   },
@@ -249,6 +295,8 @@ export function advance(c: TutCtx): { index: number; step: TutorialStep | null; 
   for (let i = 0; i < all.length; i++) {
     const s = all[i]!;
     if (flags[stepFlag(s.id)]) continue;
+    // put aside until its rooms unlock: skip it for now, it is picked up again once they do
+    if (flags[laterFlag(s.id)] && lessonLocked(c.sim, s)) continue;
     if (!s.manual && s.check(c)) { completeStep(c.sim, s.id); done.push(s.id); continue; }
     return { index: i, step: s, justCompleted: done };
   }

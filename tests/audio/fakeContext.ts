@@ -60,6 +60,7 @@ export class FakeContext {
   createMediaElementSource(el: unknown) { const n = new FakeNode('mediasrc', this); n.el = el; return n; }
   createStereoPanner() { return new FakeNode('panner', this, { pan: 0 }); }
   createDelay() { return new FakeNode('delay', this, { delayTime: 0 }); }
+  createWaveShaper() { const n = new FakeNode('shaper', this); n.curve = null; n.oversample = 'none'; return n; }
   createBuffer(channels: number, length: number, sampleRate: number) {
     const data = Array.from({ length: channels }, () => new Float32Array(length));
     return {

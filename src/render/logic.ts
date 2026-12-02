@@ -3,6 +3,7 @@ import type { Car, Leg, Person, Room, RoomKind, Shaft } from '../sim';
 import { LOT_W, ROOM_DEFS } from '../sim';
 import { FLOOR_PX, TILE_PX, feetY, hash01 } from './geom';
 import type { Rect } from './geom';
+import { HEAT_RAMP } from '../app/contract';
 
 // ───────────────────────────── time of day ─────────────────────────────
 
@@ -155,11 +156,16 @@ export function runXs(anchor: number, cur: number, w: number, max = 200): number
   return xs;
 }
 
-/** Concourse stretch: left tile and width for a drag from `anchor` to `cur`; a plain click gives `clickW` centred. */
+/**
+ * Concourse stretch: left tile and width for a drag from `anchor` to `cur` (both tiles included). A plain
+ * click gives `clickW` tiles starting at the pressed tile (shifted left only at the lot's right edge), so the
+ * preview under a still pointer starts where a drag from that tile starts: pressing and dragging right keeps
+ * the left edge exactly where the player saw it.
+ */
 export function stretchSpan(anchor: number, cur: number, dragged: boolean, clickW = 4): { x: number; w: number } {
   if (!dragged || anchor === cur) {
     if (dragged) return { x: Math.min(LOT_W - 1, Math.max(0, anchor)), w: 1 };
-    return { x: snapLeft(anchor, clickW), w: clickW };
+    return { x: Math.min(LOT_W - clickW, Math.max(0, anchor)), w: clickW };
   }
   const a = Math.min(Math.max(anchor, 0), LOT_W - 1);
   const c = Math.min(Math.max(cur, 0), LOT_W - 1);
@@ -297,11 +303,13 @@ export function clothesIndex(id: number, paletteSize: number): number {
   return Math.floor(hash01(id, 31) * paletteSize) % paletteSize;
 }
 
+const toRgb = (c: number): RGB => [(c >> 16) & 255, (c >> 8) & 255, c & 255];
+const HEAT_STOPS: RGB[] = HEAT_RAMP.normal.map(toRgb);
+const HEAT_STOPS_CB: RGB[] = HEAT_RAMP.colorBlind.map(toRgb);
+
 /** Heat ramp (good -> bad). t 0..1. Returns 0xRRGGBB. */
 export function heatColor(t: number, colorBlind: boolean): number {
-  const stops: RGB[] = colorBlind
-    ? [[59, 143, 217], [140, 190, 190], [242, 201, 76], [190, 120, 120], [90, 42, 130]]
-    : [[47, 184, 166], [150, 205, 90], [242, 201, 76], [240, 140, 60], [217, 54, 111]];
+  const stops = colorBlind ? HEAT_STOPS_CB : HEAT_STOPS;
   const x = Math.min(1, Math.max(0, t)) * (stops.length - 1);
   const i = Math.min(stops.length - 2, Math.floor(x));
   return rgbToInt(mix(stops[i]!, stops[i + 1]!, x - i));

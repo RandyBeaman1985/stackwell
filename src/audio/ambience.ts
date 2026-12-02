@@ -1,11 +1,22 @@
 import { clamp, smooth } from './rng';
 import { ramp, type Graph } from './graph';
+import { CHUNK } from './synth';
+import { drain, type Steps } from './slices';
 import type { SceneInfo } from './types';
 
 interface Layer { gain: GainNode }
 
 export interface AmbienceLevels {
   street: number; wind: number; crowd: number; chatter: number; crickets: number; hum: number;
+}
+
+/** Shortest gap between two clinks, seconds. */
+// (the synthesised clinks only play while the recorded café bed in people.ts is unavailable)
+export const CLINK_MIN_GAP = 2.5;
+
+/** Mean clinks per second near `busyFood` occupants in cafés on screen: about one per 12 s to one per 4 s. */
+export function clinkRate(busyFood: number): number {
+  return 0.08 + 0.17 * clamp(busyFood / 4, 0, 1);
 }
 
 /** 0 at night .. 1 at full day, smooth around dawn and dusk. */
@@ -48,7 +59,17 @@ export class Ambience {
   /** total clink events scheduled (debug) */
   clinkCount = 0;
 
+  private prepared: { crickets: AudioBuffer; clinks: AudioBuffer[] } | null = null;
+
   constructor(private readonly g: Graph) { this.c = g.c; }
+
+  /** Render the cricket loop and clinks ahead of start(), in small chunks (see slices.ts). */
+  *prepareSteps(): Steps<void> {
+    const crickets = yield* this.cricketSteps();
+    const clinks: AudioBuffer[] = [];
+    for (let i = 0; i < 4; i++) { clinks.push(this.renderClink(i)); yield; }
+    this.prepared = { crickets, clinks };
+  }
 
   start(): void {
     if (this.started) return;
@@ -144,7 +165,7 @@ export class Ambience {
     // crickets from a pre-rendered loop
     const crickets = mk();
     const cr = c.createBufferSource();
-    cr.buffer = this.renderCrickets();
+    cr.buffer = this.prepared?.crickets ?? drain(this.cricketSteps());
     cr.loop = true;
     cr.connect(crickets.gain);
     cr.start();
@@ -159,7 +180,7 @@ export class Ambience {
       const o = c.createOscillator();
       o.frequency.value = f;
       const og = c.createGain();
-      og.gain.value = f < 60 ? 0.18 : 0.08;
+      og.gain.value = f < 60 ? 0.1 : 0.04;
       o.connect(og);
       og.connect(hum.gain);
       o.start();
@@ -167,7 +188,8 @@ export class Ambience {
     }
 
     this.layers = { street, wind, crowd, chatter, crickets, hum };
-    this.clinks = [0, 1, 2, 3].map((i) => this.renderClink(i));
+    this.clinks = this.prepared?.clinks ?? [0, 1, 2, 3].map((i) => this.renderClink(i));
+    this.prepared = null;
     this.nextClink = c.currentTime + 1;
     this.apply(true);
   }
@@ -182,8 +204,9 @@ export class Ambience {
   setScene(s: SceneInfo): void {
     this.levels = ambienceLevels(s);
     this.paused = s.paused;
-    this.clinkRate = 0.35 + 0.9 * clamp(s.visibleBusyFood / 4, 0, 1);
-    this.clinkOn = s.visibleBusyFood > 0;
+    // a cup or plate now and then near busy cafés: one every 4-12 s, never a patter
+    this.clinkRate = clinkRate(s.visibleBusyFood);
+    this.clinkOn = s.visibleBusyFood > 0 && s.speed === 1 && s.zoom >= 0.2;
     this.clinkLevel = clamp(s.zoom * 0.7 + 0.3, 0, 1);
     this.apply(false);
   }
@@ -191,6 +214,19 @@ export class Ambience {
   private clinkRate = 0;
   private clinkOn = false;
   private clinkLevel = 0.5;
+  /** recorded people layers that have taken over from the synthesised crowd and café chatter */
+  private recCrowd = false;
+  private recCafe = false;
+
+  /**
+   * The people bed (people.ts) has recordings playing: thin the synthesised crowd under the recorded lobby
+   * murmur, and drop the synthesised chatter and clinks under the recorded café (which has its own clinks).
+   */
+  setRecorded(r: { crowd: boolean; cafe: boolean }): void {
+    this.recCrowd = r.crowd;
+    this.recCafe = r.cafe;
+    this.apply(false);
+  }
 
   get currentLevels(): AmbienceLevels { return this.levels; }
 
@@ -203,15 +239,15 @@ export class Ambience {
     const set = (l: Layer, v: number): void => ramp(l.gain.gain, v, this.c, tc);
     set(this.layers.street, L.street * 0.36 * k);
     set(this.layers.wind, L.wind * 0.8 * k);
-    set(this.layers.crowd, L.crowd * 0.4 * k);
-    set(this.layers.chatter, L.chatter * 0.25 * k);
+    set(this.layers.crowd, L.crowd * 0.4 * k * (this.recCrowd ? 0.3 : 1));
+    set(this.layers.chatter, L.chatter * 0.25 * k * (this.recCafe ? 0 : 1));
     set(this.layers.crickets, L.crickets * 0.2 * k);
     set(this.layers.hum, L.hum * 0.5 * k);
   }
 
   /** Called from the engine's timer: schedules sparse clinks near busy food rooms. */
   tick(): void {
-    if (!this.layers || !this.clinkOn || this.paused) return;
+    if (!this.layers || !this.clinkOn || this.paused || this.recCafe) return;
     const now = this.c.currentTime;
     let guard = 0;
     while (this.nextClink < now + 0.3 && guard++ < 8) {
@@ -222,7 +258,7 @@ export class Ambience {
         s.buffer = buf;
         s.playbackRate.value = rng.range(0.85, 1.25);
         const gn = this.c.createGain();
-        gn.gain.value = rng.range(0.15, 0.4) * this.clinkLevel;
+        gn.gain.value = rng.range(0.08, 0.18) * this.clinkLevel;
         const pan = this.c.createStereoPanner();
         pan.pan.value = rng.range(-0.8, 0.8);
         s.connect(gn);
@@ -232,7 +268,7 @@ export class Ambience {
         s.onended = () => { try { s.disconnect(); gn.disconnect(); pan.disconnect(); } catch { /* gone */ } };
         this.clinkCount++;
       }
-      this.nextClink += (-Math.log(1 - rng.next() * 0.98) / this.clinkRate) * 0.9 + 0.12;
+      this.nextClink += (-Math.log(1 - rng.next() * 0.98) / this.clinkRate) * 0.8 + CLINK_MIN_GAP;
     }
     if (this.nextClink < now) this.nextClink = now + 0.2;
   }
@@ -243,26 +279,30 @@ export class Ambience {
     const len = Math.floor(sr * 0.28);
     const buf = c.createBuffer(1, len, sr);
     const d = buf.getChannelData(0);
-    const base = [3100, 3700, 4400, 2700][variant % 4] ?? 3200;
-    const ratios = [1, 1.52, 2.31, 3.4];
+    // lower, rounder porcelain: partials kept under ~7 kHz, a 2 ms onset instead of a click
+    const base = [2100, 2450, 2800, 1850][variant % 4] ?? 2200;
+    const ratios = [1, 1.52, 2.31];
+    const ramp = Math.max(1, Math.floor(sr * 0.002));
     for (let i = 0; i < len; i++) {
       const t = i / sr;
       let v = 0;
-      ratios.forEach((r, j) => { v += Math.sin(2 * Math.PI * base * r * t) * Math.exp(-t * (28 + j * 22)) * (1 / (j + 1)); });
-      d[i] = v * 0.35 * (i < 12 ? i / 12 : 1);
+      ratios.forEach((r, j) => { v += Math.sin(2 * Math.PI * base * r * t) * Math.exp(-t * (30 + j * 26)) * (1 / (j + 1)); });
+      d[i] = v * 0.3 * (i < ramp ? i / ramp : 1);
     }
     return buf;
   }
 
-  private renderCrickets(): AudioBuffer {
+  private *cricketSteps(): Steps<AudioBuffer> {
     const { c } = this;
     const sr = c.sampleRate;
-    const secs = 7;
+    // long enough that the pattern's repeat is not noticed over an hour
+    const secs = 17;
     const len = Math.floor(sr * secs);
     const buf = c.createBuffer(1, len, sr);
     const d = buf.getChannelData(0);
     const rng = this.g.env.rng;
     const voices = [{ f: 4250, rate: 0.9 }, { f: 4700, rate: 1.3 }, { f: 3900, rate: 0.6 }];
+    let written = 0;
     for (const v of voices) {
       let t = rng.next() * 0.8;
       while (t < secs - 0.6) {
@@ -275,6 +315,8 @@ export class Ambience {
             const env = Math.sin((Math.PI * i) / plen);
             d[st + i] = (d[st + i] ?? 0) + Math.sin((2 * Math.PI * v.f * i) / sr) * env * 0.12;
           }
+          written += plen;
+          if (written >= CHUNK) { written = 0; yield; }
         }
         t += (0.5 + rng.next() * 1.4) / v.rate;
       }

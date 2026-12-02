@@ -1,6 +1,9 @@
 import { Ambience } from './ambience';
-import { buildGraph, duck, ramp, type Graph } from './graph';
+import { Governor, type DropReason } from './governor';
+import { buildGraphSteps, duck, ramp, type Graph } from './graph';
+import { runSliced } from './slices';
 import { Music, type MusicStatus } from './music';
+import { PeopleBed, wantsApplause, type PeopleOptions, type PeopleStatus } from './people';
 import { clamp, createRng, type Rng } from './rng';
 import { TrackPlayer, trackFor, type TrackOptions, type TrackStatus } from './tracks';
 import { CUES, makeKit } from './sfx';
@@ -9,10 +12,10 @@ import type { AudioEngine, PlayOpts, SceneInfo, SoundCue, Volumes } from './type
 export type { AudioEngine, PlayOpts, SceneInfo, SoundCue, Volumes } from './types';
 export { ALL_CUES } from './types';
 export type { TrackStatus } from './tracks';
+export type { PeopleStatus } from './people';
+export { MAX_VOICES, POLICY, type CueClass, type CuePolicy, type DropReason } from './governor';
 
 const DEFAULT_VOLUMES: Volumes = { master: 0.8, music: 0.5, sfx: 0.8, ambience: 0.6 };
-/** global cap on simultaneous sfx voices */
-const MAX_TOTAL_VOICES = 24;
 const TICK_MS = 50;
 
 export interface AudioOptions {
@@ -26,6 +29,8 @@ export interface AudioOptions {
   autoUnlock?: boolean;
   /** recorded-score options (tests); false forces the synthesised score */
   tracks?: TrackOptions | false;
+  /** recorded people-bed options (tests); false keeps only the synthesised crowd */
+  people?: PeopleOptions | false;
 }
 
 export interface AudioDebug {
@@ -36,6 +41,8 @@ export interface AudioDebug {
   readonly graph: Graph | null;
   played: Partial<Record<SoundCue, number>>;
   dropped: Partial<Record<SoundCue, number>>;
+  /** why requests were dropped, per reason */
+  dropReasons: Partial<Record<DropReason, number>>;
   activeVoices(cue: SoundCue): number;
   totalVoices(): number;
   music(): MusicStatus | null;
@@ -44,6 +51,8 @@ export interface AudioDebug {
   /** true while the synthesised score is the one playing */
   synthActive(): boolean;
   ambienceClinks(): number;
+  /** recorded people-bed state; null when it is unsupported or disabled */
+  people(): PeopleStatus | null;
   /** run the music/ambience scheduler once (tests) */
   pump(): void;
 }
@@ -69,14 +78,19 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
   let tracks: TrackPlayer | null = null;
   let synthOn = false;
   let ambience: Ambience | null = null;
+  let people: PeopleBed | null = null;
+  /** created in the unlock gesture; `graph` is set once the sliced build has finished */
+  let ctx: AudioContext | null = null;
+  let building: Promise<boolean> | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
   let unlocking: Promise<void> | null = null;
   let started = false;
   let sfxRng: Rng = createRng(opts.sfxSeed ?? 0x5eed1e);
-  const lastPlay = new Map<SoundCue, number>();
-  const live = new Map<SoundCue, number[]>();
+  // its own stream so jittered gaps never shift the pitch drift of the sounds themselves
+  let governor = new Governor(createRng((opts.sfxSeed ?? 0x5eed1e) ^ 0x60fe));
   const played: Partial<Record<SoundCue, number>> = {};
   const dropped: Partial<Record<SoundCue, number>> = {};
+  const dropReasons: Partial<Record<DropReason, number>> = {};
   const hasDoc = typeof document !== 'undefined';
 
   setVolumesInternal(initial);
@@ -134,6 +148,11 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
     if (!synthOn) ramp(graph.musicFilter.frequency, dipped() ? 1800 : 18000, graph.c, 0.5);
   }
 
+  /** The people loops download only once the game screen is up and audio is running. */
+  function maybeLoadPeople(): void {
+    if (people && started && scene && (scene.screen ?? 'game') === 'game') people.load();
+  }
+
   function onVisibility(): void {
     if (!graph) return;
     const c = graph.c;
@@ -148,7 +167,8 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
     if (graph.c.state !== 'running') return;
     started = true;
     ambience?.start();
-    if (scene) { ambience?.setScene(scene); music?.setScene(scene); }
+    if (scene) { ambience?.setScene(scene); music?.setScene(scene); people?.setScene(scene); }
+    maybeLoadPeople();
     applyTrack();
     tracks?.start();
     syncScore();
@@ -157,30 +177,61 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
     pump();
   }
 
-  function init(): boolean {
-    if (graph) return true;
-    if (unavailable || disposed) return false;
+  /**
+   * Step 1, inside the user gesture: create the context (cheap) so it may be resumed there.
+   * Nothing is built yet; the heavy part comes after the gesture, in slices.
+   */
+  function createContext(): AudioContext | null {
+    if (ctx) return ctx;
+    if (unavailable || disposed) return null;
     let c: AudioContext | null = null;
     try { c = factory(); } catch { c = null; }
-    if (!c) { unavailable = true; return false; }
-    try {
-      const seed = opts.seed ?? ((Date.now() ^ 0x9e3779b9) >>> 0);
-      graph = buildGraph(c, createRng(0xa11ce5));
-      music = new Music(graph, seed);
-      const topts = opts.tracks === false ? undefined : (opts.tracks ?? {});
-      if (topts && TrackPlayer.supported(c, topts)) tracks = new TrackPlayer(graph, topts);
-      ambience = new Ambience(graph);
-      sfxRng = createRng(opts.sfxSeed ?? 0x5eed1e);
-      graph.env.rng = sfxRng;
-      applyVolumes(true);
-      c.onstatechange = () => { if (c && c.state === 'running') begin(); };
-      if (hasDoc) document.addEventListener('visibilitychange', onVisibility);
-      return true;
-    } catch {
-      unavailable = true;
-      graph = null;
-      return false;
-    }
+    if (!c) { unavailable = true; return null; }
+    ctx = c;
+    const cc = c;
+    cc.onstatechange = () => { if (cc.state === 'running') begin(); };
+    return cc;
+  }
+
+  /**
+   * Step 2, after the gesture: build the graph, its noise and reverb buffers and the ambience buffers in bursts
+   * of a few milliseconds between frames (slices.ts), then wire the rest. The engine counts as built (`graph`
+   * set) only when everything is in place, so play() and begin() never see half a graph.
+   */
+  function build(c: AudioContext): Promise<boolean> {
+    building ??= (async (): Promise<boolean> => {
+      const aborted = (): boolean => disposed;
+      try {
+        const seed = opts.seed ?? ((Date.now() ^ 0x9e3779b9) >>> 0);
+        const g = await runSliced(buildGraphSteps(c, createRng(0xa11ce5)), { aborted });
+        sfxRng = createRng(opts.sfxSeed ?? 0x5eed1e);
+        g.env.rng = sfxRng;
+        const amb = new Ambience(g);
+        await runSliced(amb.prepareSteps(), { aborted });
+        if (disposed) return false;
+        music = new Music(g, seed);
+        const topts = opts.tracks === false ? undefined : (opts.tracks ?? {});
+        if (topts && TrackPlayer.supported(c, topts)) tracks = new TrackPlayer(g, topts);
+        ambience = amb;
+        const popts = opts.people === false ? undefined : (opts.people ?? {});
+        if (popts && PeopleBed.supported(c, popts)) {
+          const bed = new PeopleBed(g, createRng((opts.sfxSeed ?? 0x5eed1e) ^ 0x9e09), popts);
+          bed.onChange = () => { ambience?.setRecorded({ crowd: bed.live('lobby'), cafe: bed.live('cafe') }); };
+          people = bed;
+        }
+        governor = new Governor(createRng((opts.sfxSeed ?? 0x5eed1e) ^ 0x60fe));
+        governor.setScene(scene);
+        graph = g;
+        applyVolumes(true);
+        if (hasDoc) document.addEventListener('visibilitychange', onVisibility);
+        return true;
+      } catch {
+        if (!disposed) unavailable = true;
+        graph = null;
+        return false;
+      }
+    })();
+    return building;
   }
 
   const unlockOnce = (): void => { void engine.unlock(); };
@@ -196,33 +247,24 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
     document.addEventListener('touchend', unlockOnce, true);
   }
 
-  function liveVoices(cue: SoundCue, now: number): number[] {
-    const arr = (live.get(cue) ?? []).filter((e) => e > now);
-    live.set(cue, arr);
-    return arr;
-  }
-
-  function totalVoices(now: number): number {
-    let n = 0;
-    for (const cue of live.keys()) n += liveVoices(cue, now).length;
-    return n;
-  }
-
-  function bump(map: Partial<Record<SoundCue, number>>, cue: SoundCue): void { map[cue] = (map[cue] ?? 0) + 1; }
+  function bump<K extends string>(map: Partial<Record<K, number>>, k: K): void { map[k] = (map[k] ?? 0) + 1; }
 
   const engine: DebugAudioEngine = {
     async unlock(): Promise<void> {
       if (disposed || unavailable) return;
       if (unlocking) return unlocking;
+      // inside the gesture: create and resume the context (both cheap); everything heavy waits for build()
+      const c = createContext();
+      if (!c) return;
+      let resumed: Promise<void> = Promise.resolve();
+      try { if (c.state !== 'running') resumed = Promise.resolve(c.resume()).catch(() => undefined); } catch { /* blocked */ }
       unlocking = (async () => {
-        if (!init() || !graph) return;
+        if (!(await build(c)) || !graph) return;
         try {
-          if (graph.c.state !== 'running') {
-            await Promise.race([graph.c.resume(), new Promise<void>((r) => setTimeout(r, 1500))]);
-          }
+          if (c.state !== 'running') await Promise.race([resumed, new Promise<void>((r) => setTimeout(r, 1500))]);
         } catch { /* blocked: onstatechange will start us later */ }
-        if (graph.c.state === 'running') { begin(); removeGestureHooks(); }
-        else unlocking = null; // allow another attempt from a later gesture
+        if (c.state === 'running') { begin(); removeGestureHooks(); }
+        else unlocking = null; // allow another attempt (and another resume) from a later gesture
       })();
       return unlocking;
     },
@@ -233,15 +275,11 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
       try {
         const g = graph;
         const now = g.c.currentTime;
-        const last = lastPlay.get(cue);
-        if (last !== undefined && now - last < def.cooldown) { bump(dropped, cue); return; }
-        const voices = liveVoices(cue, now);
-        if (voices.length >= def.voices) { bump(dropped, cue); return; }
-        if (def.minor && totalVoices(now) >= MAX_TOTAL_VOICES) { bump(dropped, cue); return; }
-        if (totalVoices(now) >= MAX_TOTAL_VOICES * 1.5) { bump(dropped, cue); return; }
-        lastPlay.set(cue, now);
+        const verdict = governor.decide(cue, now, o);
+        if (!verdict.ok) { bump(dropped, cue); bump(dropReasons, verdict.reason); return; }
 
-        const gain = clamp(o?.gain ?? 1, 0, 2);
+        // caller gain (the glue's on/off-screen factor) x governor gain (density, repeats, zoom)
+        const gain = clamp(o?.gain ?? 1, 0, 2) * verdict.gain;
         const pitch = clamp(o?.pitch ?? 1, 0.25, 4) * (1 + (sfxRng.next() * 2 - 1) * def.drift);
         const out = g.c.createGain();
         out.gain.value = def.gain * gain;
@@ -258,8 +296,7 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
         const { kit, end } = makeKit(g.env, out, t0, pitch);
         def.play(kit);
         const e = end();
-        voices.push(e);
-        live.set(cue, voices);
+        governor.commit(cue, now, e);
         bump(played, cue);
         if (def.duck) duck(g, def.duck.depth, def.duck.hold, def.duck.release);
         if (cue === 'charter.earned') music?.stinger(false);
@@ -270,6 +307,8 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
         }, Math.max(100, (e - now) * 1000 + 300));
         const maybeUnref = tidy as unknown as { unref?: () => void };
         maybeUnref.unref?.();
+        // the people on screen answer a charter fanfare with a light round of applause (its own governed cue)
+        if ((cue === 'charter.earned' || cue === 'charter.final') && !o?.force && wantsApplause(scene)) engine.play('people.applause');
       } catch { /* a failed sound must never break the game */ }
     },
 
@@ -278,10 +317,13 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
       const wasPaused = scene?.paused;
       const wasTitle = scene?.screen === 'title';
       scene = s;
+      governor.setScene(s);
       if (!graph) return;
       try {
         ambience?.setScene(s);
         music?.setScene(s);
+        people?.setScene(s);
+        maybeLoadPeople();
         applyTrack();
         if (wasPaused !== s.paused || wasTitle !== (s.screen === 'title')) applyVolumes();
       } catch { /* ignore */ }
@@ -306,12 +348,14 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
       if (timer) clearInterval(timer);
       timer = null;
       if (hasDoc) document.removeEventListener('visibilitychange', onVisibility);
-      try { music?.stop(); tracks?.dispose(); ambience?.stop(); } catch { /* ignore */ }
-      const c = graph?.c;
+      try { music?.stop(); tracks?.dispose(); ambience?.stop(); people?.stop(); } catch { /* ignore */ }
+      const c = graph?.c ?? ctx;
       graph = null;
+      ctx = null;
       music = null;
       tracks = null;
       ambience = null;
+      people = null;
       if (c) { try { c.onstatechange = null; void c.close().catch(() => undefined); } catch { /* ignore */ } }
     },
 
@@ -323,12 +367,14 @@ export function createAudio(initial?: Partial<Volumes>, opts: AudioOptions = {})
       get graph() { return graph; },
       played,
       dropped,
-      activeVoices: (cue) => (graph ? liveVoices(cue, graph.c.currentTime).length : 0),
-      totalVoices: () => (graph ? totalVoices(graph.c.currentTime) : 0),
+      dropReasons,
+      activeVoices: (cue) => (graph ? governor.active(graph.c.currentTime, cue) : 0),
+      totalVoices: () => (graph ? governor.active(graph.c.currentTime) : 0),
       music: () => music?.status ?? null,
       tracks: () => tracks?.status ?? null,
       synthActive: () => synthOn,
       ambienceClinks: () => ambience?.clinkCount ?? 0,
+      people: () => people?.status ?? null,
       pump,
     },
   };

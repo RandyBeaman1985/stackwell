@@ -10,6 +10,7 @@ const PATHS = {
   faster: P('<path d="M2 5v14l6.5-7zM9 5v14l6.5-7zM16 5v14l6-7z" fill="currentColor" stroke-width="1"/>'),
   save: P('<path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>'),
   menu: P('<path d="M4 7h16M4 12h16M4 17h16"/>'),
+  more: P('<circle cx="5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.7" fill="currentColor" stroke="none"/>'),
   ledger: P('<path d="M5 20V10M10 20V4M15 20v-7M20 20V8"/>'),
   charter: P('<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>'),
   list: P('<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>'),

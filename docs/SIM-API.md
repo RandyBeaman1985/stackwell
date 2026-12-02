@@ -80,12 +80,12 @@ what was charged (negative = refund); `id` is the new room/shaft id where releva
 
 | Command | Notes |
 |---|---|
-| `placeRoom {kind, floor, x, w?}` | `w` only for `concourse` (per tile). Lays slab automatically (120/tile). Stairs/escalators also lay the landing on `floor + 1`. |
+| `placeRoom {kind, floor, x, w?}` | `w` only for `concourse` (per tile). Lays slab automatically (120/tile). Stairs/escalators also lay the landing on `floor + 1`. A concourse run may pass over concourse already on that floor (dragging to extend a lobby): those tiles are skipped, and each new stretch becomes its own room, charged for its own tiles only. Undo removes every stretch the run built. |
 | `placeShaft {kind, x, bottom, top, cars?}` | Lifts. A shaft placed through concourse tiles carves its doorway out of the lobby (those tiles are refunded). |
-| `resizeShaft {shaftId, bottom, top}` | Extend (charged per floor) or shrink (40% refund per floor). Riders/queues outside the new range are dropped at the nearest floor and re-plan. |
+| `resizeShaft {shaftId, bottom, top}` | Extend (charged per floor) or shrink (40% refund per floor). A shrink never strands anything: the cut-off part stays as bare floor where something rests on it and goes with its slab elsewhere. Riders/queues outside the new range are dropped at the nearest floor and re-plan. |
 | `addCar` / `removeCar {shaftId}` | `removeCar` takes the emptiest car; riders step out and re-plan. A shaft may have 0 cars (it then does not run). |
-| `demolishRoom {roomId}` / `demolishShaft {shaftId}` | 40% refund. Tenants leave (reason `demolished`), occupants step out. Slab stays. |
-| `setRent {roomIds[], level}` | `budget/fair/premium/luxe` for rentable, hotel and shop rooms (bulk). |
+| `demolishRoom {roomId}` / `demolishShaft {shaftId}` | 40% refund (of the room's cost, slab included; nothing extra is charged or refunded for slab that stays). Tenants leave (reason `demolished`), occupants step out. Its slab stays as bare floor wherever it holds something up (see Bare floor below) and is removed everywhere else. Never refused for support reasons; the check's text says when the floor stays. |
+| `setRent {roomIds[], level}` | `budget/fair/premium/luxe` (bulk). Rent for rentable and hotel rooms; the price level for commercial rooms (food, shops, leisure, clinic, parking). |
 | `setLiftServed {shaftId, floor, served}` | Express lifts can serve only concourse floors. |
 | `setLiftMode {shaftId, period, mode}` | `balanced`, `upPeak` (cars home low), `downPeak` (home high), `lunch` (home at food floors), `off`. |
 | `setLiftHome {shaftId, floor or null}` | Preferred idle floor in balanced mode. |
@@ -105,10 +105,11 @@ gameOver, debugOnly, notOnShaft, notRefittable, maxedOut, alreadyDone`.
 
 **Undo/redo** covers build commands (place, resize, cars, demolish). Undo of a build refunds the
 full cost, and gives back exactly what the build changed: the floor slab it laid is taken up again
-(wherever nothing rests on it and nobody stands on it; a tile that has to stay is deducted from the
-refund), and the lobby (concourse) tiles a lift shaft carved out of the lobby are restored exactly as
-they were, charging back the carve refund, so `state.cash` returns to the cent. Undo of a demolish
-restores the room/shaft (vacant) and charges back the refund. Demolish-then-undo, undo-then-redo and
+by the same rule as a demolish (a tile that still holds something up stays as bare floor and is
+deducted from the refund), and the lobby (concourse) tiles a lift shaft carved out of the lobby are
+restored exactly as they were, charging back the carve refund, so `state.cash` returns to the cent.
+Undo of a demolish lays back the slab the demolish cleared away (recorded as `slab` on the undo entry)
+and restores the room/shaft (vacant), charging back the refund. Demolish-then-undo, undo-then-redo and
 undo-demolish-undo all round-trip. Entries older than one game day expire; the stack holds 50. A new
 build clears redo. The refit, lift upgrade and commission commands are not undoable.
 
@@ -117,6 +118,16 @@ build clears redo. The refit, lift upgrade and commission commands are not undoa
 - Floor 0 needs a concourse before anything goes up or down (`needsLobby`).
 - Above ground, every new slab tile needs slab below it (`overhang`); below ground, slab above it
   (`widerThanAbove`). Room/shaft placements in one ghost run support each other.
+- **Bare floor**: slab with no room or shaft on it. Slab stays only while something needs it: a room
+  or shaft on it, a stairwell/escalator landing on it, or (above ground, street level included) slab
+  directly above it / (below ground, street level included) slab directly below it. Every removal
+  (demolish, shrink, undo of a build) clears the slab nothing needs in its columns, cascading, so
+  nothing is ever left over empty air and bare floor never outlives what it carries. People standing on
+  cleared floor step to the nearest floor left on that storey (or the street); walkers there re-plan.
+  Building into bare floor is an ordinary build that needs no new slab. Loading a save clears any bare
+  floor that carries nothing (older versions kept all slab forever). Queries: `bareFloor(floor, x)`
+  (what a tile of bare floor holds up, with a sentence for the UI) and `demolishKeeps(kind, id)`
+  (how many tiles would stay as bare floor).
 - Concourses only on floors 0, 12, 24, 36, 48. Offices, homes, hotel rooms, gardens: floor ≥ 1.
   Penthouse ≥ 30, Beacon ≥ 50. Recycling, parking, tram: basements; car ramp: B1 only.
 - Parking bays on B1 must share a slab run with a ramp; deeper bays must sit under a connected bay.
@@ -159,6 +170,8 @@ and an optional jump target (`floor`, `x`, `roomId`, `shaftId`).
 | `buildable()` | every buildable with name, family, cost (shafts: 2 floors + 1 car), size, charter, locked, affordable, description |
 | `ghost(spec)` | cheap validation of a drag run: `{kind, floor, xs[], w?, bottom?, top?}` → per placement ok/reason/text/cost/running cost; earlier placements in the run count as built |
 | `hit(floor, x)` | room or shaft under a tile |
+| `bareFloor(floor, x)` | bare floor at a tile: `{holds, floor, text}` (what rests on, hangs from or lands on it), else null |
+| `demolishKeeps(kind, id)` | `{tiles, above, below}`: how much of a room's or shaft's floor would stay as bare floor if demolished |
 | `reachable(roomId)`, `room(id)`, `shaft(id)`, `person(id)`, `carOf(personId)`, `powered(floor)` | lookups |
 | `advice(limit = 5)` | The most costly current problems, worst first: `Advice[]` = `{code, key, severity, impact, text, target: {roomId, shaftId, floor, x}}`. See "Advisor" below. |
 | `lantern()` | `LanternReport`: phase, countdown, **live score**, the four weighted components, grade thresholds, hourly samples, best/last grade and tips. See "Lantern Night" below. |
@@ -307,7 +320,8 @@ noise map, rooms-by-kind) are rebuilt from state after load or on change and nev
 - **"Floor 0 must be concourse before anything goes above it"** is read as: a street-level
   concourse must exist before building on any floor other than 0. Shops/cafés may sit on floor 0.
 - **Walkability** = contiguous slab per floor; floor 0 is entirely walkable (it is the street).
-  Slab is never removed by demolition.
+  Bare floor is walkable. Slab nothing needs is removed by demolition (see Bare floor), so taking out
+  a room with nothing above it can split a floor.
 - **Transfers at concourses**: a rider may change from one lift to another only on a floor that has
   a concourse room (staff are exempt). Stairs/escalators between two lift legs reset this.
 - **Express lifts** stop only at concourse floors that actually have a concourse room.

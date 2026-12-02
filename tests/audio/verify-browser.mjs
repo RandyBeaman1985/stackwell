@@ -53,7 +53,7 @@ try {
   await setVol({ music: 0, ambience: 0, sfx: 1, master: 1 });
   await page.waitForTimeout(600);
   const cues = await page.$$eval('#cues button', (bs) => bs.map((b) => b.dataset.cue));
-  check('30 cue buttons present', cues.length === 30, String(cues.length));
+  check('33 cue buttons present', cues.length === 33, String(cues.length));
   for (const cue of cues) {
     // wait for silence (reverb tail of previous cue)
     for (let i = 0; i < 80; i++) {
@@ -72,6 +72,16 @@ try {
   const flood = await page.evaluate(() => ({ played: window.__audio.engine.debug.played['lift.ding'], voices: window.__audio.engine.debug.activeVoices('lift.ding') }));
   check('lift.ding flood limited', flood.voices <= 3, JSON.stringify(flood));
   await page.waitForTimeout(1500);
+
+  // --- worst-case stack: the ten loudest cues at once, rules bypassed; the limiter and soft clip must hold ---
+  await page.evaluate(() => {
+    const e = window.__audio.engine;
+    for (const c of ['charter.final', 'alert.danger', 'incident.outage', 'lift.breakdown', 'build.placeBig', 'build.demolish',
+      'alert.warning', 'incident.fire', 'charter.earned', 'money.rentDay']) e.play(c, { force: true, gain: 2 });
+  });
+  const stack = await sample(1200);
+  check('worst-case stack stays under full scale', stack.peak <= 1.0, `peak=${stack.peak.toFixed(3)} rms=${stack.rms.toFixed(4)}`);
+  await page.waitForTimeout(3500);
 
   // --- music alone ---
   await setVol({ music: 0.6, ambience: 0, sfx: 0, master: 1 });
@@ -108,8 +118,9 @@ try {
     const s = await sample(2500);
     check(`ambience ${name}`, s.rms > 0.0008, `rms=${s.rms.toFixed(4)} peak=${s.peak.toFixed(3)}`);
   }
-  const clinks = await page.evaluate(() => window.__audio.engine.debug.ambienceClinks());
-  check('food clinks scheduled', clinks > 0, String(clinks));
+  // the synthesised clinks stand in only while the recorded café bed (people.ts) is not playing
+  const { clinks, cafe } = await page.evaluate(() => ({ clinks: window.__audio.engine.debug.ambienceClinks(), cafe: window.__audio.engine.debug.people()?.states.cafe }));
+  check('food clinks scheduled (or the recorded café playing)', clinks > 0 || cafe === 'ready', `clinks=${clinks} cafe=${cafe}`);
 
   // paused fades ambience
   await page.evaluate(() => { Object.assign(window.__audio.scene, { period: 'midday', hour: 12, visiblePeople: 40, visibleFloorMid: 2 }); window.__audio.push(); });

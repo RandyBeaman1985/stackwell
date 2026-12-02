@@ -3,7 +3,7 @@
 // inspect/select/follow, rent paint, eyedropper) -> app commands.
 import type { App } from '../app/contract';
 import type { BuildableId, GhostResult, ShaftKind } from '../sim';
-import { LOT_W, MAX_FLOOR, MIN_FLOOR, ROOM_DEFS, isShaftKind } from '../sim';
+import { LOT_W, MAX_FLOOR, MIN_FLOOR, ROOM_DEFS, formatMoney, isShaftKind } from '../sim';
 import type { Camera, WheelStream } from './camera';
 import { ZOOM_STEP, newWheelStream, towerFrame, wheelIntent } from './camera';
 import type { CursorView, GhostDraw, GhostItem, Highlight } from './cursor';
@@ -38,6 +38,8 @@ export interface InputDeps {
   camera: Camera;
   people: PeopleView;
   cursor: CursorView;
+  /** frame the whole tower in the open part of the screen (the renderer knows where the chrome is) */
+  fitTower?: (instant: boolean) => void;
 }
 
 const floorName = (f: number): string => (f < 0 ? `B${-f}` : f === 0 ? 'Ground' : `F${f}`);
@@ -56,6 +58,23 @@ export function edgePush(p: number, size: number, edge = AUTO_EDGE): number {
   if (p < edge) return -Math.min(2, (edge - p) / edge);
   if (p > size - edge) return Math.min(2, (p - (size - edge)) / edge);
   return 0;
+}
+
+/** Time constants (s) for scroll speed: a gentle run-up, a quick but not instant stop. */
+export const SCROLL_RISE_S = 0.32;
+export const SCROLL_FALL_S = 0.07;
+
+/**
+ * Pure: ease a scroll speed `v` toward `target` over `dt` seconds. Speeding up (or starting) takes a gentle
+ * run-up so an edge scroll never lurches into motion; slowing down, stopping or turning round is quick, so
+ * the view stops when the pointer leaves the edge. Tiny leftovers snap to zero.
+ */
+export function easeSpeed(v: number, target: number, dt: number): number {
+  const speeding = target !== 0 && (v === 0 || (Math.sign(target) === Math.sign(v) && Math.abs(target) > Math.abs(v)));
+  const k = 1 - Math.exp(-Math.max(0, dt) / (speeding ? SCROLL_RISE_S : SCROLL_FALL_S));
+  const n = v + (target - v) * k;
+  // under ~30 px/s the view creeps half a pixel a frame: call that stopped
+  return target === 0 && Math.abs(n) < 30 ? 0 : n;
 }
 
 export class InputController {
@@ -79,6 +98,12 @@ export class InputController {
   private buildCur: { floor: number; x: number } | null = null;
   /** the tutorial outline the current build drag started in: placements snap to it */
   private buildGuide: Guide | null = null;
+  /**
+   * The drag's far end has been on another tile than the pressed one. Until then a lobby drag still shows
+   * (and builds) the click placement; after it, coming back to the pressed tile means "just this tile",
+   * so the preview never jumps back to the wider click placement mid-drag.
+   */
+  private leftStart = false;
   private ghostKey = '';
   private ghostResults: GhostResult[] = [];
   private ghostNeed = true;
@@ -100,6 +125,13 @@ export class InputController {
   /** pan limit: eased toward the target so it never yanks the view */
   private limitTop = Number.NaN;
   private limitSig = '';
+  /** canvas top-left in client px, measured once and again only when the layout may have moved it */
+  private origin: { left: number; top: number } | null = null;
+  /** drag auto-scroll and edge-pan speeds (screen px / s), eased in and out */
+  private autoV = { x: 0, y: 0 };
+  private edgeV = { x: 0, y: 0 };
+  /** whether the pointer is over an interface panel rather than the canvas (cached per pointer position) */
+  private overPanel = { x: Number.NaN, y: Number.NaN, over: false };
 
   constructor(private d: InputDeps) {
     const c = d.canvas;
@@ -108,6 +140,20 @@ export class InputController {
       this.offs.push(() => el.removeEventListener(t, fn as EventListener, opt));
     };
     c.style.touchAction = 'none';
+    // the canvas fills the stage; its offset only changes when the window resizes or the page scrolls
+    const moved = (): void => { this.origin = null; };
+    on(window, 'resize', moved);
+    on(window, 'scroll', moved, { capture: true, passive: true });
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(moved);
+      ro.observe(c);
+      this.offs.push(() => ro.disconnect());
+    }
+    // whatever moved the camera (easing, keys, glide, zoom settling, auto-scroll), the ghost and the drag's
+    // far end follow the tile under the pointer in the same frame the view is drawn
+    const onMove = (): void => this.afterCameraMove();
+    d.camera.onMove = onMove;
+    this.offs.push(() => { if (d.camera.onMove === onMove) d.camera.onMove = null; });
     on(c, 'pointerdown', (e: PointerEvent) => this.down(e));
     on(c, 'pointermove', (e: PointerEvent) => this.move(e));
     on(c, 'pointerup', (e: PointerEvent) => this.up(e));
@@ -121,7 +167,7 @@ export class InputController {
         if (this.app.view.ghost) this.app.setView({ ghost: null });
       }
     });
-    on(c, 'pointerenter', (e: PointerEvent) => { const p = this.local(e); this.cx = p.x; this.cy = p.y; this.inside = true; });
+    on(c, 'pointerenter', (e: PointerEvent) => { this.origin = null; const p = this.local(e); this.cx = p.x; this.cy = p.y; this.inside = true; });
     on(c, 'contextmenu', (e: Event) => {
       e.preventDefault();
       // right button during a drag (some platforms only report it here): cancel the drag, keep the tool
@@ -168,9 +214,17 @@ export class InputController {
   private get tool(): App['view']['tool'] { return this.app.view.tool; }
   private get panHeld(): boolean { return !!this.app.view.panHold; }
 
+  /**
+   * Client px -> canvas px (the camera's screen space). The canvas offset is cached: measuring it on every
+   * pointer move forced a style and layout pass per event while the HUD rewrites the DOM every frame.
+   */
   private local(e: { clientX: number; clientY: number }): { x: number; y: number } {
-    const r = this.d.canvas.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
+    let o = this.origin;
+    if (!o) {
+      const r = this.d.canvas.getBoundingClientRect();
+      o = this.origin = { left: r.left, top: r.top };
+    }
+    return { x: e.clientX - o.left, y: e.clientY - o.top };
   }
 
   private cellAt(sx: number, sy: number): { floor: number; x: number } | null {
@@ -235,7 +289,7 @@ export class InputController {
     if (this.mode === 'build') this.dragBuild(this.cx, this.cy);
     else if (this.mode === 'resize') this.dragResize(this.cx, this.cy);
     else if (this.mode === 'sweep') this.sweepTo(this.cx, this.cy);
-    else if (this.mode === 'none' && this.inside) this.refreshHover();
+    else if (this.mode === 'none' && this.inside && this.ptrs.size === 0) this.refreshHover();
   }
 
   private refreshHover(): void {
@@ -251,6 +305,7 @@ export class InputController {
   // ───────────────────────── pointer events ─────────────────────────
 
   private down(e: PointerEvent): void {
+    this.origin = null; // a press is rare: measure afresh so a drag always starts from the true offset
     const p = this.local(e);
     try { this.d.canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
     this.shift = e.shiftKey;
@@ -511,6 +566,11 @@ export class InputController {
   /** Zoom keys, zoom buttons and "fit the tower". */
   private cameraOp(op: 'zoomIn' | 'zoomOut' | 'fit'): void {
     const cam = this.cam;
+    if (op === 'fit' && this.d.fitTower) {
+      this.stopFollowing();
+      this.d.fitTower(this.app.view.settings.reducedMotion);
+      return;
+    }
     if (op === 'fit') {
       const s = this.app.sim.state;
       // the build palette and the right rail cover the sides: fit into the open middle
@@ -596,6 +656,7 @@ export class InputController {
     this.buildAnchor = null;
     this.buildCur = null;
     this.buildGuide = null;
+    this.leftStart = false;
     this.resize = null;
     this.sweepRooms.clear();
     this.sweepShafts.clear();
@@ -838,6 +899,7 @@ export class InputController {
     // in a guide, the run starts where the outline says (a lift from its bottom floor, rooms on its slots)
     this.buildAnchor = guide ? { floor: guide.floor, x: b.shaft ? guide.x : b.concourse ? cc.x : this.guideSlot(guide, b.w, cc.x) } : cc;
     this.buildCur = this.buildAnchor;
+    this.leftStart = false;
     this.mode = 'build';
     this.setCursor('crosshair');
     this.dragBuild(sx, sy);
@@ -852,8 +914,11 @@ export class InputController {
     const c = this.cellClamped(sx, sy);
     this.buildCur = c;
     this.setHover(c);
-    // until the press has moved past the click slop it is a click: the default placement at the press point
-    if (!this.moved) {
+    if (this.moved && c.x !== a.x) this.leftStart = true;
+    // until the press has moved past the click slop it is a click: the default placement at the press point.
+    // A lobby stays the click placement until the pointer reaches another tile (a nudge inside the pressed
+    // tile is still a click); from then on it is exactly the tiles dragged over, the pressed one included.
+    if (!this.moved || (b.concourse && !this.leftStart)) {
       this.applyGhost(b, this.clickSpec(b, a, g), false);
       return;
     }
@@ -861,8 +926,7 @@ export class InputController {
       const sp = shaftSpan(a.floor, g ? Math.max(c.floor, a.floor + 1) : c.floor, MIN_FLOOR, MAX_FLOOR);
       this.applyGhost(b, { xs: [g ? a.x : snapLeft(a.x, b.w)], floor: sp.bottom, bottom: sp.bottom, top: sp.top }, false);
     } else if (b.concourse) {
-      const dragged = a.x !== c.x;
-      const s = stretchSpan(a.x, c.x, dragged);
+      const s = stretchSpan(a.x, c.x, true);
       this.applyGhost(b, { xs: [s.x], w: s.w, floor: a.floor }, false);
     } else {
       const xs = g ? runXs(a.x + Math.floor(b.w / 2), c.x, b.w) : runXs(a.x, c.x, b.w);
@@ -972,6 +1036,32 @@ export class InputController {
     this.sweepLast = { x: sx, y: sy };
     this.setHover(this.cellAt(sx, sy));
     this.refreshSweepHighlights();
+    if (!rent) this.setHint(this.sweepHint());
+  }
+
+  /** Status-bar line while a demolish drag is under way: what it holds so far, the refund, and what happens to the floor. */
+  private sweepHint(): string | null {
+    const rooms = this.sweepRooms.size, lifts = this.sweepShafts.size;
+    if (!rooms && !lifts) return null;
+    const q = this.app.sim.query;
+    let refund = 0;
+    for (const id of this.sweepRooms) { const r = q.room(id); if (r) refund += Math.round(r.cost * 0.4); }
+    for (const id of this.sweepShafts) { const sh = q.shaft(id); if (sh) refund += Math.round(sh.cost * 0.4); }
+    const count = (k: number, one: string, many: string): string => (k === 1 ? `1 ${one}` : `${k} ${many}`);
+    const what = [rooms ? count(rooms, 'room', 'rooms') : '', lifts ? count(lifts, 'lift', 'lifts') : ''].filter(Boolean).join(' and ');
+    return `Demolish ${what}: refund about ${formatMoney(refund)}. Where something stands on them the floor stays to hold it up. Let go to demolish, Esc to cancel.`;
+  }
+
+  /**
+   * The order a demolish drag runs in: above ground the top floor first, below ground the deepest first, the street
+   * last, so what rests on something always goes before the thing it rests on.
+   */
+  private sweepOrder(): ({ kind: 'room' | 'shaft'; id: number })[] {
+    const q = this.app.sim.query;
+    const out: { kind: 'room' | 'shaft'; id: number; lo: number; hi: number }[] = [];
+    for (const id of this.sweepRooms) { const r = q.room(id); if (r) out.push({ kind: 'room', id, lo: r.floor, hi: r.floor + r.h - 1 }); }
+    for (const id of this.sweepShafts) { const sh = q.shaft(id); if (sh) out.push({ kind: 'shaft', id, lo: sh.bottom, hi: sh.top }); }
+    return sortForDemolish(out);
   }
 
   private refreshSweepHighlights(): void {
@@ -995,10 +1085,17 @@ export class InputController {
           this.app.emit({ type: 'toast', text: `Rent set to ${name} on ${ids.length} room${ids.length === 1 ? '' : 's'}.`, severity: 'good' });
         }
       }
+    } else if (this.sweepRooms.size + this.sweepShafts.size === 0) {
+      // a press on bare floor: say what it is and why there is nothing to take away
+      const c = this.cellAt(this.downAt.x, this.downAt.y);
+      const bare = c ? this.app.sim.query.bareFloor(c.floor, c.x) : null;
+      if (bare) this.app.emit({ type: 'toast', text: bare.text, severity: 'info' });
     } else {
-      for (const id of this.sweepRooms) this.app.run({ type: 'demolishRoom', roomId: id }, 'canvas');
-      for (const id of this.sweepShafts) this.app.run({ type: 'demolishShaft', shaftId: id }, 'canvas');
+      for (const t of this.sweepOrder()) {
+        this.app.run(t.kind === 'room' ? { type: 'demolishRoom', roomId: t.id } : { type: 'demolishShaft', shaftId: t.id }, 'canvas');
+      }
     }
+    this.setHint(null);
     this.sweepRooms.clear();
     this.sweepShafts.clear();
     this.sweepLast = null;
@@ -1036,12 +1133,28 @@ export class InputController {
     this.cam.limit = { x0: -Infinity, x1: Infinity, y0: this.limitTop, y1: Infinity };
   }
   private limitTarget = 0;
-  private lastCamKey = '';
 
-  /** While dragging a build, a lift end or a sweep near (or past) the edge of the view, scroll the view along. */
+  /** Is the pointer over an interface panel (not the canvas)? One hit test per pointer position, not per frame. */
+  private pointerOverPanel(): boolean {
+    if (!this.inWindow || typeof document.elementFromPoint !== 'function') return false;
+    const o = this.overPanel;
+    if (o.x !== this.winX || o.y !== this.winY) {
+      const el = document.elementFromPoint(this.winX, this.winY);
+      o.x = this.winX;
+      o.y = this.winY;
+      o.over = !!el && el !== this.d.canvas;
+    }
+    return o.over;
+  }
+
+  /**
+   * While dragging a build, a lift end or a sweep near (or past) the edge of the view, scroll the view along.
+   * The speed eases in (no lurch when the pointer touches the edge) and eases out quickly when it leaves.
+   */
   private autoScroll(dtMs: number): void {
-    if (this.mode !== 'build' && this.mode !== 'resize' && this.mode !== 'sweep') return;
-    if (!this.moved) return;
+    const dt = Math.min(0.05, Math.max(0, dtMs / 1000));
+    const active = (this.mode === 'build' || this.mode === 'resize' || this.mode === 'sweep') && this.moved;
+    if (!active) { this.autoV.x = this.autoV.y = 0; return; }
     const b = this.mode === 'build' ? this.buildDef() : null;
     // a room run stays on its floor and a lift only moves vertically: scroll only along that axis
     const axisX = this.mode === 'sweep' || (b !== null && !b.shaft);
@@ -1049,22 +1162,42 @@ export class InputController {
     let ex = axisX ? edgePush(this.cx, this.cam.viewW) : 0;
     let ey = axisY ? edgePush(this.cy, this.cam.viewH) : 0;
     // over an interface panel (palette, rail, HUD, status bar) the tower beneath is hidden: scroll toward that side
-    if (!ex && !ey && this.inWindow && typeof document.elementFromPoint === 'function') {
-      const el = document.elementFromPoint(this.winX, this.winY);
-      if (el && el !== this.d.canvas && !(el instanceof HTMLCanvasElement && el === this.d.canvas)) {
-        if (axisX) ex = this.cx < this.cam.viewW * 0.3 ? -0.7 : this.cx > this.cam.viewW * 0.7 ? 0.7 : 0;
-        if (axisY) ey = this.cy < this.cam.viewH * 0.3 ? -0.7 : this.cy > this.cam.viewH * 0.7 ? 0.7 : 0;
-      }
+    if (!ex && !ey && this.pointerOverPanel()) {
+      if (axisX) ex = this.cx < this.cam.viewW * 0.3 ? -0.7 : this.cx > this.cam.viewW * 0.7 ? 0.7 : 0;
+      if (axisY) ey = this.cy < this.cam.viewH * 0.3 ? -0.7 : this.cy > this.cam.viewH * 0.7 ? 0.7 : 0;
     }
     // only toward where the drag is heading: a lift pressed near the bottom edge and dragged up must not scroll down
     if ((ex < 0 && this.cx >= this.downAt.x) || (ex > 0 && this.cx <= this.downAt.x)) ex = 0;
     if ((ey < 0 && this.cy >= this.downAt.y) || (ey > 0 && this.cy <= this.downAt.y)) ey = 0;
-    if (!ex && !ey) return;
-    const dt = Math.min(0.05, dtMs / 1000);
-    this.cam.cx += (ex * AUTO_SPEED * dt) / this.cam.zoom;
-    this.cam.cy += (ey * AUTO_SPEED * dt) / this.cam.zoom;
+    this.autoV.x = easeSpeed(this.autoV.x, ex * AUTO_SPEED, dt);
+    this.autoV.y = easeSpeed(this.autoV.y, ey * AUTO_SPEED, dt);
+    if (!this.autoV.x && !this.autoV.y) return;
+    this.cam.cx += (this.autoV.x * dt) / this.cam.zoom;
+    this.cam.cy += (this.autoV.y * dt) / this.cam.zoom;
     this.cam.clamp();
     this.afterCameraMove();
+  }
+
+  /** Edge pan (setting): the pointer at the very edge of the window glides the view, easing in and out. */
+  private edgePan(dtMs: number): void {
+    const v = this.app.view;
+    const dt = Math.min(0.05, Math.max(0, dtMs / 1000));
+    let ex = 0;
+    let ey = 0;
+    if (v.settings.edgePan && v.screen === 'game' && this.inWindow && this.mode === 'none' && this.ptrs.size === 0 && !this.cam.isFollowing && document.hasFocus()) {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      // over the open tower a generous margin; over interface panels only the outermost pixels
+      const m = this.inside ? 22 : 6;
+      ex = this.winX < m ? -1 : this.winX > w - m ? 1 : 0;
+      ey = this.winY < m ? -1 : this.winY > h - m ? 1 : 0;
+    }
+    this.edgeV.x = easeSpeed(this.edgeV.x, ex * 700, dt);
+    this.edgeV.y = easeSpeed(this.edgeV.y, ey * 700, dt);
+    if (!this.edgeV.x && !this.edgeV.y) return;
+    this.cam.cx += (this.edgeV.x * dt) / this.cam.zoom;
+    this.cam.cy += (this.edgeV.y * dt) / this.cam.zoom;
+    this.cam.clamp();
   }
 
   frame(dtMs: number): void {
@@ -1086,12 +1219,8 @@ export class InputController {
       this.refreshHover();
     }
     if (this.mode === 'sweep') this.refreshSweepHighlights();
-    // the camera eased, glided or followed under a still pointer: what is under it changed
-    const camKey = `${Math.round(this.cam.cx)},${Math.round(this.cam.cy)},${this.cam.zoom.toFixed(4)}`;
-    if (camKey !== this.lastCamKey) {
-      this.lastCamKey = camKey;
-      if (this.mode === 'none' && this.inside && this.ptrs.size === 0) this.refreshHover();
-    }
+    // (the camera easing, gliding or following under a still pointer is handled by camera.onMove, after the
+    // camera has moved for this frame, so the ghost is never a frame behind the view)
     // the part of the view not covered by the HUD, the palette, the right rail and the status bar (roughly)
     {
       const vr = this.cam.visible();
@@ -1101,21 +1230,7 @@ export class InputController {
     if (v.screen === 'game') this.updateLimit(dtMs);
     else this.cam.limit = null;
     this.autoScroll(dtMs);
-    // edge pan
-    if (v.settings.edgePan && v.screen === 'game' && this.inWindow && this.mode === 'none' && this.ptrs.size === 0 && !this.cam.isFollowing && document.hasFocus()) {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      // over the open tower a generous margin; over interface panels only the outermost pixels
-      const m = this.inside ? 22 : 6;
-      const ex = this.winX < m ? -1 : this.winX > w - m ? 1 : 0;
-      const ey = this.winY < m ? -1 : this.winY > h - m ? 1 : 0;
-      if (ex || ey) {
-        const sp = (700 / this.cam.zoom) * (dtMs / 1000);
-        this.cam.cx += ex * sp;
-        this.cam.cy += ey * sp;
-        this.cam.clamp();
-      }
-    }
+    this.edgePan(dtMs);
     this.cam.keyBoost = this.shift;
   }
 
@@ -1129,3 +1244,14 @@ const isEditable = (t: EventTarget | null): boolean => {
   const tag = el.tagName;
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable === true;
 };
+
+/**
+ * Demolish order for a drag: things reaching above ground go top floor first, things below ground deepest first, and
+ * things on the street level only go last; ties keep the order they were swept in.
+ */
+export function sortForDemolish<T extends { lo: number; hi: number }>(items: readonly T[]): T[] {
+  const key = (t: T): [number, number] => (t.hi >= 1 ? [0, -t.hi] : t.lo <= -1 ? [1, t.lo] : [2, 0]);
+  return items.map((t, i) => ({ t, i, k: key(t) }))
+    .sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.i - b.i)
+    .map((e) => e.t);
+}

@@ -20,7 +20,7 @@ export function createStatusBar(ctx: UICtx): Panel {
     switch (t.kind) {
       case 'build': return `Building ${ROOM_DEFS[t.id].name}`;
       case 'demolish': return 'Demolish';
-      case 'rent': return `Rent brush: ${app.view.rentBrush}`;
+      case 'rent': return `Rent brush: ${RENT_LABEL[app.view.rentBrush] ?? app.view.rentBrush}`;
       case 'eyedropper': return 'Eyedropper';
       default: return 'Inspect';
     }
@@ -39,7 +39,7 @@ export function createStatusBar(ctx: UICtx): Panel {
         const def = ROOM_DEFS[r.kind];
         under = `${nm}${def.rentable || def.hotel ? (r.tenant ? `, let to ${r.tenant.name}` : ', vacant') : ''}`;
         // with the rent brush, show what the room is set to now
-        if (app.view.tool.kind === 'rent' && (def.rentable || def.hotel || def.commercial)) under += ` · ${RENT_LABEL[r.rent] ?? r.rent} rent`;
+        if (app.view.tool.kind === 'rent' && (def.rentable || def.hotel || def.commercial)) under += ` · ${RENT_LABEL[r.rent] ?? r.rent} ${def.rentable || def.hotel ? 'rent' : 'prices'}`;
       }
     } else if (hit.shaftId >= 0) {
       const s = q.shaft(hit.shaftId);
@@ -65,7 +65,8 @@ export function createStatusBar(ctx: UICtx): Panel {
         setText(ghostText, g.ok
           ? hint
             ? `${hint}: ${g.cost < 0 ? `refund ${money(-g.cost)}` : money(g.cost)}`
-            : `${name}: ${money(g.cost)}${g.runningCost > g.cost ? ` (run so far ${money(g.runningCost)})` : ''}`
+            // a lobby run over lobby that is already there says how many of its tiles are new
+            : `${name}: ${/ new tiles?\b/.test(g.text) ? `${g.text.replace(/^.*?: /, '').replace(/, .*$/, '')}, ` : ''}${money(g.cost)}${g.runningCost > g.cost ? ` (run so far ${money(g.runningCost)})` : ''}`
           : g.text);
         setAttr(ghostEl, 'title', g.text);
       } else {
@@ -76,8 +77,17 @@ export function createStatusBar(ctx: UICtx): Panel {
       }
     } else if (t.kind === 'demolish') {
       ghostEl.hidden = false; ghostIcon.replaceChildren(); lastIcon = '';
-      toggleClass(ghostEl, 'ok', false); toggleClass(ghostEl, 'no', false);
-      setText(ghostText, 'Click a room or lift to demolish it. You get 40% back.');
+      // during a drag: what the sweep holds so far (set by the renderer); otherwise what is under the pointer
+      const hv = app.view.hover;
+      const hit = hv ? app.sim.query.hit(hv.floor, hv.x) : null;
+      const res = hit && hit.roomId >= 0 ? app.sim.check({ type: 'demolishRoom', roomId: hit.roomId })
+        : hit && hit.shaftId >= 0 ? app.sim.check({ type: 'demolishShaft', shaftId: hit.shaftId }) : null;
+      const bare = !res && hv ? app.sim.query.bareFloor(hv.floor, hv.x) : null;
+      toggleClass(ghostEl, 'ok', false); toggleClass(ghostEl, 'no', !!res && !res.ok);
+      setText(ghostText, app.view.hint
+        ?? (res ? (res.ok ? `${res.text}.` : res.text)
+          : bare ? bare.text
+            : 'Click a room or lift to demolish it (or drag across several). You get 40% back; where it holds up what is above, the floor stays.'));
     } else if (t.kind === 'eyedropper') {
       ghostEl.hidden = false; ghostIcon.replaceChildren(); lastIcon = '';
       toggleClass(ghostEl, 'ok', false); toggleClass(ghostEl, 'no', false);
@@ -85,7 +95,7 @@ export function createStatusBar(ctx: UICtx): Panel {
     } else if (t.kind === 'rent') {
       ghostEl.hidden = false; ghostIcon.replaceChildren(); lastIcon = '';
       toggleClass(ghostEl, 'ok', false); toggleClass(ghostEl, 'no', false);
-      setText(ghostText, 'Click or drag over rooms to set their rent level.');
+      setText(ghostText, 'Click or drag over rooms to set their rent or price level.');
     }
     setText(hoverEl, hoverText());
   }

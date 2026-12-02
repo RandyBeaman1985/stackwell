@@ -9,7 +9,7 @@ import { newCar, newRoom, newShaft } from './state';
 import type { CarveRecord, CommandResult, ReasonCode, Room, RoomKind, Shaft, ShaftKind } from './types';
 import type { Ctx } from './world';
 import { indexRoom, indexShaft, invalidateTopology, occIndex, reindexShaft, unindexRoom, unindexShaft } from './world';
-import { onRoomRemoved, onShaftRangeChanged, onShaftRemoved, onCarRemoved } from './people';
+import { onRoomRemoved, onShaftRangeChanged, onShaftRemoved, onCarRemoved, onSlabRemoved } from './people';
 import { lobbyFloor } from './lifts';
 
 export interface Pending {
@@ -30,6 +30,10 @@ export interface Placement {
   slab: number[];
   /** set by placeShaft/resizeShaft: the lobby tiles the build carved out (for undo) */
   carve?: CarveRecord | null;
+  /** a lobby run laid over lobby already there: the new stretches only, as [x, w] (one room each) */
+  segs?: [number, number][];
+  /** set by placeRoom: every room the placement built (a lobby run over existing lobby can build several) */
+  placed?: number[];
 }
 
 const fail = (reason: ReasonCode, text: string, w = 0, h = 1): Placement => ({ ok: false, reason, text, cost: 0, w, h, slab: [] });
@@ -120,6 +124,177 @@ export function parkingConnected(ctx: Ctx, floor: number, x: number, w: number, 
   return above.some((r) => r.kind === 'ramp' || parkingConnected(ctx, r.floor, r.x, r.w));
 }
 
+// ───────────────────────────── bare floor ─────────────────────────────
+//
+// Slab exists only where something needs it: under a room or shaft, where a stairwell or escalator lands, or where
+// floor stands on it (above ground; the street slab holds up floor 1) or hangs from it (below ground; the street slab
+// holds up B1). Slab with no room or shaft on it is "bare floor": an empty storey shell that still carries what is
+// above (or below) and can be built into again. Taking something away never strands anything: its tiles that still
+// carry something stay as bare floor, the rest of its slab goes, and bare floor goes by itself the moment nothing
+// rests on it any more (see pruneSlab).
+
+const isFlight = (r: Room | undefined): boolean => !!r && (r.kind === 'stairs' || r.kind === 'escalator');
+
+/**
+ * Does slab tile (f, x) have to stay? `at(f)` reads the column's slab (1 = laid). `ignore` is an occupant id treated as
+ * already gone (a room id, or -shaft id).
+ */
+function slabNeeded(ctx: Ctx, f: number, x: number, at: (f: number) => number, ignore: number): boolean {
+  const o = ctx.w.occ[occIndex(f, x)]!;
+  if (o !== 0 && o !== ignore) return true;
+  if (f >= 0 && f < MAX_FLOOR && at(f + 1) === 1) return true; // floor stands on it
+  if (f <= 0 && f > MIN_FLOOR && at(f - 1) === 1) return true; // floor hangs from it
+  if (f > MIN_FLOOR) {
+    const b = ctx.w.occ[occIndex(f - 1, x)]!;
+    if (b > 0 && b !== ignore) { const r = ctx.w.roomById.get(b); if (isFlight(r) && r!.floor + r!.h === f) return true; } // a flight lands here
+  }
+  return false;
+}
+
+/** Floors in prune order: above ground from the top down, below ground from the bottom up, the street slab last. */
+const PRUNE_ORDER: readonly number[] = (() => {
+  const order: number[] = [];
+  for (let f = MAX_FLOOR; f >= 1; f--) order.push(f);
+  for (let f = MIN_FLOOR; f <= -1; f++) order.push(f);
+  order.push(0);
+  return order;
+})();
+
+/**
+ * The slab tiles in columns x0..x1-1 that nothing needs (cascading: bare floor under bare floor that goes, goes too).
+ * Returns them as [floor, x] pairs; with `apply` they are also removed, otherwise this is a dry run.
+ */
+function slabToPrune(ctx: Ctx, x0: number, x1: number, ignore: number, apply: boolean): number[] {
+  const s = ctx.s;
+  const out: number[] = [];
+  const col = new Int8Array(MAX_FLOOR - MIN_FLOOR + 1);
+  for (let x = Math.max(0, x0); x < Math.min(LOT_W, x1); x++) {
+    for (let f = MIN_FLOOR; f <= MAX_FLOOR; f++) col[fi(f)] = s.slab[fi(f)]![x]! === 1 ? 1 : 0;
+    const at = (f: number): number => col[fi(f)]!;
+    for (const f of PRUNE_ORDER) {
+      if (col[fi(f)] !== 1 || slabNeeded(ctx, f, x, at, ignore)) continue;
+      col[fi(f)] = 0;
+      out.push(f, x);
+      if (apply) s.slab[fi(f)]![x] = 0;
+    }
+  }
+  return out;
+}
+
+/**
+ * Remove the slab nothing needs in columns x0..x1-1 (after something was taken away), move anyone left standing on
+ * empty air to the nearest floor, and return the removed tiles as [floor, x] pairs (for undo).
+ */
+export function pruneSlab(ctx: Ctx, x0: number, x1: number): number[] {
+  const removed = slabToPrune(ctx, x0, x1, 0, true);
+  if (removed.length) {
+    invalidateTopology(ctx.w);
+    onSlabRemoved(ctx, removed);
+  }
+  return removed;
+}
+
+/** Prune the whole lot (loading a save made before bare floor cleared itself). */
+export function pruneAllSlab(ctx: Ctx): number[] {
+  return pruneSlab(ctx, 0, LOT_W);
+}
+
+/** Put back slab tiles that are missing; returns the ones actually laid (so a failed restore can take them back). */
+export function relaySlab(ctx: Ctx, tiles: readonly number[] | undefined): number[] {
+  const laid: number[] = [];
+  if (!tiles) return laid;
+  for (let i = 0; i < tiles.length; i += 2) {
+    const f = tiles[i]!, x = tiles[i + 1]!;
+    const row = f >= MIN_FLOOR && f <= MAX_FLOOR && x >= 0 && x < LOT_W ? ctx.s.slab[fi(f)] : undefined;
+    if (row && row[x] !== 1) { row[x] = 1; laid.push(f, x); }
+  }
+  if (laid.length) invalidateTopology(ctx.w);
+  return laid;
+}
+
+/**
+ * Make sure a restored room has its floor: its own tiles and, for a flight, the landing above. A no-op when the
+ * demolish recorded what it cleared (relaySlab put it back); it covers undo entries from older saves.
+ */
+export function layFootprint(ctx: Ctx, r: Room): void {
+  const top = r.floor + r.h - 1 + (isFlight(r) ? 1 : 0);
+  let laid = false;
+  for (let f = r.floor; f <= top && f <= MAX_FLOOR; f++) {
+    const row = ctx.s.slab[fi(f)]!;
+    for (let x = r.x; x < r.x + r.w; x++) if (row[x] !== 1) { row[x] = 1; laid = true; }
+  }
+  if (laid) invalidateTopology(ctx.w);
+}
+
+/** Take back slab tiles laid by relaySlab (a restore that turned out not to fit). */
+export function unrelaySlab(ctx: Ctx, laid: readonly number[]): void {
+  for (let i = 0; i < laid.length; i += 2) ctx.s.slab[fi(laid[i]!)]![laid[i + 1]!] = 0;
+  if (laid.length) invalidateTopology(ctx.w);
+}
+
+/**
+ * How many of a room's or shaft's tiles would stay as bare floor if it came down (they hold up something), and which
+ * way: 'above' (something stands on them) or 'below' (a basement hangs from them).
+ */
+export function bareAfterRemoval(ctx: Ctx, kind: 'room' | 'shaft', id: number): { tiles: number; above: boolean; below: boolean } {
+  const r = kind === 'room' ? ctx.w.roomById.get(id) : undefined;
+  const sh = kind === 'shaft' ? ctx.w.shaftById.get(id) : undefined;
+  const none = { tiles: 0, above: false, below: false };
+  if (!r && !sh) return none;
+  const x0 = r ? r.x : sh!.x, x1 = x0 + (r ? r.w : sh!.w);
+  const lo = r ? r.floor : sh!.bottom, hi = r ? r.floor + r.h - 1 : sh!.top;
+  const gone = new Set<number>();
+  const plan = slabToPrune(ctx, x0, x1, r ? r.id : -sh!.id, false);
+  for (let i = 0; i < plan.length; i += 2) gone.add(occIndex(plan[i]!, plan[i + 1]!));
+  let tiles = 0, above = false, below = false;
+  for (let f = lo; f <= hi; f++) {
+    for (let x = x0; x < x1; x++) {
+      if (ctx.s.slab[fi(f)]![x] !== 1 || gone.has(occIndex(f, x))) continue;
+      tiles++;
+      if (f > 0 || (f === 0 && f < MAX_FLOOR && ctx.s.slab[fi(1)]![x] === 1)) above = true;
+      if (f < 0 || (f === 0 && ctx.s.slab[fi(-1)]![x] === 1)) below = true;
+    }
+  }
+  return { tiles, above, below };
+}
+
+/**
+ * What a tile of bare floor holds up, for the Demolish tool and the status bar: null when the tile is not bare floor
+ * (no slab there, or a room or shaft stands on it).
+ */
+export function bareFloorInfo(ctx: Ctx, floor: number, x: number): { holds: string | null; floor: number; text: string } | null {
+  const s = ctx.s;
+  if (!Number.isFinite(floor) || !Number.isFinite(x) || floor < MIN_FLOOR || floor > MAX_FLOOR || x < 0 || x >= LOT_W) return null;
+  x = Math.floor(x);
+  if (s.slab[fi(floor)]![x] !== 1 || ctx.w.occ[occIndex(floor, x)] !== 0) return null;
+  const nameOf = (o: number): string => (o > 0 ? ROOM_DEFS[ctx.w.roomById.get(o)!.kind].name : `${ROOM_DEFS[ctx.w.shaftById.get(-o)!.kind].name} shaft`).toLowerCase();
+  const dir = floor > 0 || (floor === 0 && s.slab[fi(1)]![x] === 1) ? 1 : -1;
+  for (let f = floor + dir; f >= MIN_FLOOR && f <= MAX_FLOOR && s.slab[fi(f)]![x] === 1; f += dir) {
+    const o = ctx.w.occ[occIndex(f, x)]!;
+    if (o !== 0) {
+      const holds = nameOf(o);
+      const text = dir === 1
+        ? `Bare floor on ${floorName(floor)}: it holds up the ${holds} on ${floorName(f)}. It clears away by itself once nothing stands on it.`
+        : `Bare floor on ${floorName(floor)}: the ${holds} on ${floorName(f)} hangs from it. It clears away by itself once nothing hangs from it.`;
+      return { holds, floor: f, text };
+    }
+  }
+  const b = floor > MIN_FLOOR ? ctx.w.occ[occIndex(floor - 1, x)]! : 0;
+  if (b > 0 && isFlight(ctx.w.roomById.get(b))) {
+    const holds = nameOf(b);
+    return { holds, floor: floor - 1, text: `Bare floor on ${floorName(floor)}: the ${holds} below lands on it. It goes with the ${holds}.` };
+  }
+  return { holds: null, floor, text: `Bare floor on ${floorName(floor)}: empty, ready to build into.` };
+}
+
+/** True when the tower's charter does not yet allow building `kind`. The one charter gate every build route goes through. */
+export function isLocked(ctx: Ctx, kind: RoomKind | ShaftKind): boolean {
+  const def = ROOM_DEFS[kind];
+  return !def || def.charter > ctx.s.charter.level;
+}
+
+export const lockedText = (kind: RoomKind | ShaftKind): string => `${ROOM_DEFS[kind].name} unlocks with charter ${ROOM_DEFS[kind].charter}.`;
+
 export function validateRoom(ctx: Ctx, kind: RoomKind, floor: number, x: number, wIn: number | undefined, pending: readonly Pending[] = [], cashUsed = 0): Placement {
   const s = ctx.s;
   const def = ROOM_DEFS[kind];
@@ -129,7 +304,7 @@ export function validateRoom(ctx: Ctx, kind: RoomKind, floor: number, x: number,
   if (!Number.isFinite(floor) || !Number.isFinite(x) || !Number.isInteger(floor) || !Number.isInteger(x) || w < 1) {
     return fail('invalidArgs', 'Placement needs whole-number floor, tile and width.', w, h);
   }
-  if (def.charter > s.charter.level) return fail('locked', `${def.name} unlocks with charter ${def.charter}.`, w, h);
+  if (isLocked(ctx, kind)) return fail('locked', lockedText(kind), w, h);
   if (x < 0 || x + w > LOT_W) return fail('outOfBounds', `Outside the lot (tiles 0–${LOT_W - 1}).`, w, h);
   const topFloor = floor + h - 1 + (kind === 'stairs' || kind === 'escalator' ? 1 : 0);
   if (floor < MIN_FLOOR) return fail('floorTooLow', `The lot goes down to B${-MIN_FLOOR}.`, w, h);
@@ -153,7 +328,28 @@ export function validateRoom(ctx: Ctx, kind: RoomKind, floor: number, x: number,
   if (floor !== 0 && !hasLobby(ctx) && !pending.some((p) => p.floor === 0)) {
     return fail('needsLobby', 'Build a concourse lobby on street level before going up or down.', w, h);
   }
-  const occ = checkOccupied(ctx, floor, h, x, w, pending);
+  // a lobby run may pass over lobby that is already there (dragging to extend it): those tiles are skipped,
+  // and only the new stretches are built and charged
+  let fresh = w;
+  let segs: [number, number][] | undefined;
+  if (kind === 'concourse') {
+    const free: number[] = [];
+    for (let t = x; t < x + w; t++) {
+      const o = ctx.w.occ[occIndex(floor, t)]!;
+      if (!(o > 0 && ctx.w.roomById.get(o)!.kind === 'concourse')) free.push(t);
+    }
+    if (!free.length) return fail('occupied', `That stretch of ${floorName(floor)} is lobby already.`, w, h);
+    if (free.length < w) {
+      segs = [];
+      for (const t of free) {
+        const last = segs[segs.length - 1];
+        if (last && last[0] + last[1] === t) last[1]++;
+        else segs.push([t, 1]);
+      }
+    }
+    fresh = free.length;
+  }
+  const occ = checkOccupied(ctx, floor, h, x, w, pending, 0, kind === 'concourse');
   if (occ) return occ;
   const tiles = newSlabTiles(ctx, floor, h, x, w, pending);
   if (kind === 'stairs' || kind === 'escalator') {
@@ -164,9 +360,10 @@ export function validateRoom(ctx: Ctx, kind: RoomKind, floor: number, x: number,
   if (kind === 'parking' && !parkingConnected(ctx, floor, x, w, pending)) {
     return fail('parkingNotConnected', 'Parking needs a car ramp on B1 in the same run, or a connected bay directly above.', w, h);
   }
-  const cost = def.cost * (kind === 'concourse' ? w : 1) + SLAB_COST * (tiles.length / 2);
+  const cost = def.cost * (kind === 'concourse' ? fresh : 1) + SLAB_COST * (tiles.length / 2);
   if (cost + cashUsed > s.cash) return { ...fail('cash', `Costs ${fmt(cost)}; you have ${fmt(s.cash - cashUsed)}.`, w, h), cost };
-  return { ok: true, reason: null, text: `${def.name}: ${fmt(cost)}`, cost, w, h, slab: tiles };
+  const text = segs ? `${def.name}: ${fresh} new ${fresh === 1 ? 'tile' : 'tiles'}, ${fmt(cost)}` : `${def.name}: ${fmt(cost)}`;
+  return { ok: true, reason: null, text, cost, w, h, slab: tiles, ...(segs ? { segs } : {}) };
 }
 
 export function validateShaft(ctx: Ctx, kind: ShaftKind, x: number, bottom: number, top: number, cars: number, pending: readonly Pending[] = [], cashUsed = 0): Placement {
@@ -177,7 +374,7 @@ export function validateShaft(ctx: Ctx, kind: ShaftKind, x: number, bottom: numb
   const w = def.w;
   const h = top - bottom + 1;
   if (![x, bottom, top, cars].every((v) => Number.isInteger(v))) return fail('invalidArgs', 'Shaft needs whole-number tile, floors and car count.', w, h);
-  if (def.charter > s.charter.level) return fail('locked', `${def.name} unlocks with charter ${def.charter}.`, w, h);
+  if (isLocked(ctx, kind)) return fail('locked', lockedText(kind), w, h);
   if (x < 0 || x + w > LOT_W) return fail('outOfBounds', `Outside the lot (tiles 0–${LOT_W - 1}).`, w, h);
   if (bottom < MIN_FLOOR) return fail('floorTooLow', `The lot goes down to B${-MIN_FLOOR}.`, w, h);
   if (top > MAX_FLOOR) return fail('floorTooHigh', `The city caps the tower at floor ${MAX_FLOOR}.`, w, h);
@@ -205,6 +402,8 @@ export function validateResize(ctx: Ctx, sh: Shaft, bottom: number, top: number)
   const spec = def.lift!;
   const h = top - bottom + 1;
   if (!Number.isInteger(bottom) || !Number.isInteger(top)) return fail('invalidArgs', 'Floors must be whole numbers.', sh.w, h);
+  // extending a shaft builds more of it (shrinking is always allowed)
+  if ((bottom < sh.bottom || top > sh.top) && isLocked(ctx, sh.kind)) return fail('locked', lockedText(sh.kind), sh.w, h);
   if (bottom < MIN_FLOOR) return fail('floorTooLow', `The lot goes down to B${-MIN_FLOOR}.`, sh.w, h);
   if (top > MAX_FLOOR) return fail('floorTooHigh', `The city caps the tower at floor ${MAX_FLOOR}.`, sh.w, h);
   if (top <= bottom) return fail('shaftTooShort', 'A shaft must span at least two floors.', sh.w, h);
@@ -212,6 +411,7 @@ export function validateResize(ctx: Ctx, sh: Shaft, bottom: number, top: number)
   if (spec.concourseOnly && bottom < 0) return fail('expressBasement', 'Express lifts never serve basements.', sh.w, h);
   const occ = checkOccupied(ctx, bottom, h, sh.x, sh.w, [], sh.id, true);
   if (occ) return occ;
+  // shrinking never strands anything: the cut-off part stays as bare floor wherever something rests on it
   const tiles = newSlabTiles(ctx, bottom, h, sh.x, sh.w, []);
   const sup = checkSupport(ctx, tiles, [], sh.w, h);
   if (sup) return sup;
@@ -302,42 +502,18 @@ export function restoreCarve(ctx: Ctx, rec: CarveRecord | null | undefined): num
 }
 
 /**
- * Undo of a build: take back the floor slab it laid, wherever nothing needs it any more (no room or
- * shaft on it, nothing resting on it, nobody standing on it). Returns how many tiles had to stay.
+ * Undo of a build: once the build itself is gone, take back the floor slab nothing needs any more in the columns it
+ * touched (the same rule as a demolish: whatever still holds something up stays as bare floor). Returns how many of the
+ * tiles the build laid had to stay (they are not refunded).
  */
-export function unlaySlab(ctx: Ctx, tiles: readonly number[] | undefined): number {
-  if (!tiles || tiles.length === 0) return 0;
-  const s = ctx.s;
-  const standing = new Set<number>();
-  for (const p of s.people) {
-    if (p.loc === 'room' || p.loc === 'offsite' || p.loc === 'flight' || p.loc === 'car') continue;
-    standing.add(occIndex(p.floor, Math.min(LOT_W - 1, Math.max(0, Math.floor(p.x)))));
-  }
-  const slabAtF = (f: number, x: number): boolean => f >= MIN_FLOOR && f <= MAX_FLOOR && s.slab[fi(f)]![x] === 1;
-  let left: number[] = tiles.slice();
-  let changed = true;
-  let removed = false;
-  while (changed && left.length) {
-    changed = false;
-    const keep: number[] = [];
-    for (let i = 0; i < left.length; i += 2) {
-      const f = left[i]!, x = left[i + 1]!;
-      const free = ctx.w.occ[occIndex(f, x)] === 0 && !standing.has(occIndex(f, x))
-        && !(f >= 0 && slabAtF(f + 1, x)) && !(f <= 0 && slabAtF(f - 1, x));
-      if (free && s.slab[fi(f)]![x] === 1) { s.slab[fi(f)]![x] = 0; changed = true; removed = true; } else keep.push(f, x);
-    }
-    left = keep;
-  }
-  if (removed) {
-    invalidateTopology(ctx.w);
-    // the floor may now be split: anyone walking on an affected floor stops and re-plans
-    const floors = new Set<number>();
-    for (let i = 0; i < tiles.length; i += 2) floors.add(tiles[i]!);
-    for (const p of s.people) {
-      if (p.loc === 'walk' && floors.has(p.floor)) { p.loc = 'idle'; p.route = null; p.next = s.tick; }
-    }
-  }
-  return left.length / 2;
+export function unlaySlab(ctx: Ctx, tiles: readonly number[] | undefined, x0 = LOT_W, x1 = 0): number {
+  let a = x0, b = x1;
+  if (tiles) for (let i = 1; i < tiles.length; i += 2) { a = Math.min(a, tiles[i]!); b = Math.max(b, tiles[i]! + 1); }
+  if (a < b) pruneSlab(ctx, a, b);
+  if (!tiles) return 0;
+  let kept = 0;
+  for (let i = 0; i < tiles.length; i += 2) if (ctx.s.slab[fi(tiles[i]!)]![tiles[i + 1]!] === 1) kept++;
+  return kept;
 }
 
 function laySlab(ctx: Ctx, tiles: number[]): void {
@@ -346,6 +522,7 @@ function laySlab(ctx: Ctx, tiles: number[]): void {
 
 export function placeRoom(ctx: Ctx, kind: RoomKind, floor: number, x: number, p: Placement, existing: Room | null = null): Room {
   const s = ctx.s;
+  if (p.segs && !existing) return placeSegments(ctx, kind, floor, p);
   laySlab(ctx, p.slab);
   const id = existing ? existing.id : s.nextId++;
   const room = existing ?? newRoom(id, kind, floor, x, p.w, s.tick, p.cost, hash4(s.seed, id, 7, 0) % 3);
@@ -355,7 +532,30 @@ export function placeRoom(ctx: Ctx, kind: RoomKind, floor: number, x: number, p:
   if (p.cost) book(ctx, -p.cost, 'construction');
   invalidateTopology(ctx.w);
   ctx.ev.push({ type: 'roomBuilt', roomId: room.id, kind, floor, x });
+  p.placed = [room.id];
   return room;
+}
+
+/** A lobby run over existing lobby: one new room per fresh stretch, each costed with its own tiles and slab. */
+function placeSegments(ctx: Ctx, kind: RoomKind, floor: number, p: Placement): Room {
+  const s = ctx.s;
+  const def = ROOM_DEFS[kind];
+  laySlab(ctx, p.slab);
+  const rooms: Room[] = [];
+  for (const [x, w] of p.segs!) {
+    let slab = 0;
+    for (let i = 0; i < p.slab.length; i += 2) if (p.slab[i] === floor && p.slab[i + 1]! >= x && p.slab[i + 1]! < x + w) slab++;
+    const id = s.nextId++;
+    const room = newRoom(id, kind, floor, x, w, s.tick, def.cost * w + SLAB_COST * slab, hash4(s.seed, id, 7, 0) % 3);
+    s.rooms.push(room);
+    indexRoom(ctx.w, room);
+    rooms.push(room);
+    ctx.ev.push({ type: 'roomBuilt', roomId: room.id, kind, floor, x });
+  }
+  if (p.cost) book(ctx, -p.cost, 'construction');
+  invalidateTopology(ctx.w);
+  p.placed = rooms.map((r) => r.id);
+  return rooms[0]!;
 }
 
 export function placeShaft(ctx: Ctx, kind: ShaftKind, x: number, bottom: number, top: number, cars: number, p: Placement, existing: Shaft | null = null): Shaft {

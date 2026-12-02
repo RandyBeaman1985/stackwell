@@ -246,7 +246,8 @@ function endIncident(ctx: Ctx, inc: Incident): void {
     }
     case 'lantern': {
       inc.samples.push(lanternNow(ctx));
-      const score = festivalFinal(inc.samples);
+      // one number for the grade, the log and every message: the rounded score the player sees
+      const score = Math.round(festivalFinal(inc.samples));
       const grade = gradeOf(score);
       inc.score = Math.round(score);
       const ch = s.charter;

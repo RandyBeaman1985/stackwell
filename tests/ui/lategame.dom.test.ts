@@ -10,6 +10,7 @@ import { bannerList, MAX_BANNERS } from '../../src/ui/feed';
 import { commissionState, opportunities } from '../../src/ui/improvements';
 import { countdownText, dateLabel } from '../../src/ui/format';
 import { gradeFor, lanternHeadline, lanternVisible } from '../../src/ui/lantern';
+import { gradeOf } from '../../src/sim/lantern';
 import { refitStatus, upgradeStatus } from '../../src/ui/upgrades';
 import { fakeAudio, MemoryStorage } from '../app/fakes';
 import { lateTower } from '../e2e/fixtures';
@@ -48,7 +49,13 @@ describe('pure helpers', () => {
 
   it('grades a score against the sim thresholds', () => {
     const t = { bronze: 55, silver: 70, gold: 85 };
-    expect([40, 55, 69.9, 70, 84, 85].map((s) => gradeFor(s, t))).toEqual(['none', 'bronze', 'bronze', 'silver', 'silver', 'gold']);
+    expect([40, 55, 69.4, 70, 84, 85].map((s) => gradeFor(s, t))).toEqual(['none', 'bronze', 'bronze', 'silver', 'silver', 'gold']);
+  });
+
+  it('grades the score as shown: 84.6 reads "85" and is gold, never "85 ... silver" (QA-10)', () => {
+    const t = { bronze: 55, silver: 70, gold: 85 };
+    expect([84.4, 84.6, 69.5, 54.5].map((s) => gradeFor(s, t))).toEqual(['silver', 'gold', 'silver', 'bronze']);
+    expect([84.4, 84.6, 69.5, 54.5].map((s) => gradeOf(s))).toEqual(['silver', 'gold', 'silver', 'bronze']);
   });
 
   it('project cards say why they cannot be commissioned', () => {

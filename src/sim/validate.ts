@@ -200,10 +200,10 @@ const checkUndo: Check = (v, p) => {
   // [floor, x] pairs
   const slab = optional(arr(int(MIN_FLOOR, LOT_W - 1), 40_000));
   switch (kind) {
-    case 'placeRoom': obj({ ...common, roomId: id, cost: money, slab })(v, p); return;
+    case 'placeRoom': obj({ ...common, roomId: id, cost: money, slab, more: optional(arr(id, LOT_W)) })(v, p); return;
     case 'placeShaft': obj({ ...common, shaftId: id, cost: money, slab, carve })(v, p); return;
-    case 'demolishRoom': obj({ ...common, room: checkRoom, refund: money })(v, p); return;
-    case 'demolishShaft': obj({ ...common, shaft: checkShaft, refund: money })(v, p); return;
+    case 'demolishRoom': obj({ ...common, room: checkRoom, refund: money, slab })(v, p); return;
+    case 'demolishShaft': obj({ ...common, shaft: checkShaft, refund: money, slab })(v, p); return;
     case 'resizeShaft': obj({ ...common, shaftId: id, bottom: floor, top: floor, cost: money, slab, carve })(v, p); return;
     case 'addCar': obj({ ...common, shaftId: id, cost: money })(v, p); return;
     case 'removeCar': obj({ ...common, shaftId: id, refund: money })(v, p); return;

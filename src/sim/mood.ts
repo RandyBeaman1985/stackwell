@@ -10,6 +10,18 @@ export function moodBand(m: number): 'calm' | 'uneasy' | 'fuming' {
   return m >= 55 ? 'calm' : m >= 30 ? 'uneasy' : 'fuming';
 }
 
+/**
+ * Where a mood sits on the overlay heat ramp (0 = good .. 1 = bad). Anchored on the bands, so a "Calm" room is drawn
+ * from the ramp's calm (teal) end, an "Uneasy" one from its middle and a "Fuming" one from its bad end: the same places
+ * the overlay legend puts those words.
+ */
+export function moodHeat(m: number): number {
+  const v = Math.max(0, Math.min(100, m));
+  if (v >= 55) return (0.12 * (100 - v)) / 45;
+  if (v >= 30) return 0.4 + (0.2 * (55 - v)) / 25;
+  return 0.82 + (0.18 * (30 - v)) / 30;
+}
+
 /** Change mood and log the cause when it matters. Negative deltas scale with difficulty. */
 export function bump(ctx: Ctx, p: Person, delta: number, cause: MoodCause, text: string): void {
   let d = delta;

@@ -1,6 +1,6 @@
 // DOM interface for Stackwell. createUI(app, root, renderer) builds every panel and wires them to the app.
 import type { App, Renderer, Selection } from '../app/contract';
-import { MOOD_COLORS } from '../app/contract';
+import { HEAT_RAMP, MOOD_COLORS } from '../app/contract';
 import type { SheetName, UIActions } from '../app/uiActions';
 import type { UI } from '../app/contract';
 import { createAdvisor } from './advisor';
@@ -51,7 +51,23 @@ export function createUI(app: App, root: HTMLElement, renderer: Renderer): UIHan
   const el = h('div', { class: 'ui-root', 'data-testid': 'ui-root' });
   root.appendChild(el);
 
-  const modals = createModalManager();
+  // Every dialog pauses the game while it is up (they also swallow Space), and closing the last one puts the
+  // pause back as it was, unless the game was replaced meanwhile (load, import, new tower) or something else
+  // (a ceremony finishing) already chose the pause state.
+  let pauseMemo: { sim: unknown; was: boolean } | null = null;
+  const modals = createModalManager({
+    opened() {
+      pauseMemo = null;
+      if (app.view.screen !== 'game' || app.sim.state.gameOver) return;
+      pauseMemo = { sim: app.sim, was: app.view.paused };
+      if (!app.view.paused) app.setView({ paused: true });
+    },
+    emptied() {
+      const m = pauseMemo;
+      pauseMemo = null;
+      if (m && app.sim === m.sim && app.view.screen === 'game' && app.view.paused && !m.was) app.setView({ paused: false });
+    },
+  });
   let sheetName: SheetName | null = null;
   let sheetOpener: HTMLElement | null = null;
   let sheetTimer = 0;
@@ -186,6 +202,8 @@ export function createUI(app: App, root: HTMLElement, renderer: Renderer): UIHan
     const pal = st.colorBlindMood ? MOOD_COLORS.colorBlind : MOOD_COLORS.normal;
     const s = el.style;
     s.setProperty('--mood-calm', hex(pal.calm)); s.setProperty('--mood-uneasy', hex(pal.uneasy)); s.setProperty('--mood-fuming', hex(pal.fuming));
+    // the overlay legend bar: the exact ramp the renderer colours rooms with
+    s.setProperty('--heat-ramp', `linear-gradient(90deg, ${(st.colorBlindMood ? HEAT_RAMP.colorBlind : HEAT_RAMP.normal).map(hex).join(', ')})`);
     s.setProperty('--mood-calm-ink', inkFor(pal.calm)); s.setProperty('--mood-uneasy-ink', inkFor(pal.uneasy)); s.setProperty('--mood-fuming-ink', inkFor(pal.fuming));
     // responsive base: 1280x720 = 1x, larger screens scale up so 4K stays readable
     const auto = Math.max(1, Math.min(1.9, Math.min(window.innerWidth / 1280, window.innerHeight / 720) / 1.25));
@@ -244,7 +262,9 @@ export function createUI(app: App, root: HTMLElement, renderer: Renderer): UIHan
         const n = ev.note;
         const bannered = (n.floor !== null && incidentFloors.has(n.floor) && (n.severity === 'warn' || n.severity === 'bad')) || (lanternEnded && /^Lantern Night/.test(n.text));
         if (bannered) { if (sheetName !== 'feed') { unread++; hud.setUnread(unread); } continue; }
-        if (n.severity === 'warn' || n.severity === 'bad' || (n.severity === 'good' && Date.now() - lastGoodToast > 6000)) {
+        // the Lantern Night start is announced once, by the sim's own note (the UI adds no second toast)
+        const lanternStart = n.severity === 'good' && /^Lantern Night has begun/.test(n.text);
+        if (n.severity === 'warn' || n.severity === 'bad' || lanternStart || (n.severity === 'good' && Date.now() - lastGoodToast > 6000)) {
           if (n.severity === 'good') lastGoodToast = Date.now();
           toasts.push(n.text, n.severity, n);
         }
@@ -282,8 +302,6 @@ export function createUI(app: App, root: HTMLElement, renderer: Renderer): UIHan
       const r = app.sim.query.lantern();
       const when = r.startsAt !== null ? dateLabel(r.startsAt) : 'a Saturday';
       toasts.push(`Lantern Night is booked for ${when}. Press N to see your score and what to improve.`, 'info');
-    } else if (ev.phase === 'started') {
-      toasts.push('Lantern Night has begun. The city is on its way to see the Beacon.', 'good');
     } else if (ev.phase === 'ended') {
       ceremonyQueue.push({ kind: 'lantern', score: ev.score, grade: ev.grade });
       pumpCeremony();

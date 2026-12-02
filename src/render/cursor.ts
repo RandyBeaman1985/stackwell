@@ -16,6 +16,8 @@ export interface Highlight extends Box { color: number; alpha?: number; stroke?:
 
 const OK = 0x3ddc84;
 const BAD = 0xff4d6d;
+/** dark halo drawn under every bright outline */
+const HALO = 0x10131c;
 
 /** Tag scale so the ghost label stays ~13 screen px tall at any zoom. */
 export const ghostLabelScale = (zoom: number): number => Math.min(8, Math.max(0.6, 13 / (24 * Math.max(zoom, 0.02))));
@@ -123,7 +125,9 @@ export class CursorView {
     if (this.hoverBox) {
       const b = this.hoverBox;
       g.rect(b.x, b.y, b.w, b.h).fill({ color: b.color, alpha: 0.14 });
-      g.rect(b.x, b.y, b.w, b.h).stroke({ width: lw, color: b.color, alpha: 0.9 });
+      // dark halo under the bright edge: reads on lit rooms, night rooms and the sky alike
+      g.rect(b.x, b.y, b.w, b.h).stroke({ width: lw * 2.4, color: HALO, alpha: 0.55 });
+      g.rect(b.x, b.y, b.w, b.h).stroke({ width: lw, color: b.color, alpha: 0.95 });
     }
     if (this.selection) {
       const b = this.selection.box;
@@ -132,11 +136,13 @@ export class CursorView {
         g.ellipse(b.x + b.w / 2, b.y + b.h, r * 1.2, r * 0.42).stroke({ width: lw * 1.4, color: 0xffffff, alpha: 0.95 });
         g.ellipse(b.x + b.w / 2, b.y + b.h, r * 1.2, r * 0.42).stroke({ width: lw * 0.7, color: 0x1b1722, alpha: 0.9 });
       } else {
-        g.rect(b.x - lw, b.y - lw, b.w + lw * 2, b.h + lw * 2).stroke({ width: lw * 2.4, color: 0x1b1722, alpha: 0.75 });
-        g.rect(b.x, b.y, b.w, b.h).stroke({ width: lw * 1.3, color: 0xffffff, alpha: pulse });
+        g.rect(b.x, b.y, b.w, b.h).fill({ color: 0xfff3c4, alpha: 0.08 + 0.06 * pulse });
+        g.rect(b.x - lw, b.y - lw, b.w + lw * 2, b.h + lw * 2).stroke({ width: lw * 3, color: HALO, alpha: 0.8 });
+        g.rect(b.x, b.y, b.w, b.h).stroke({ width: lw * 1.4, color: 0xffffff, alpha: 0.55 + 0.45 * pulse });
         // corner ticks
         const c = Math.min(46, b.w / 3, b.h / 3);
         for (const [cx, cy, dx, dy] of [[b.x, b.y, 1, 1], [b.x + b.w, b.y, -1, 1], [b.x, b.y + b.h, 1, -1], [b.x + b.w, b.y + b.h, -1, -1]] as const) {
+          g.moveTo(cx, cy + dy * c).lineTo(cx, cy).lineTo(cx + dx * c, cy).stroke({ width: lw * 3.4, color: HALO, alpha: 0.85 });
           g.moveTo(cx, cy + dy * c).lineTo(cx, cy).lineTo(cx + dx * c, cy).stroke({ width: lw * 2, color: 0xffd45a, alpha: 1 });
         }
       }
@@ -171,6 +177,7 @@ export class CursorView {
             s.alpha = 0.62;
             s.visible = true;
           }
+          g.rect(it.x * TILE_PX, cellTop(t), it.w * TILE_PX, (t - b + 1) * FLOOR_PX).stroke({ width: lw * 3.2, color: HALO, alpha: 0.7 });
           g.rect(it.x * TILE_PX, cellTop(t), it.w * TILE_PX, (t - b + 1) * FLOOR_PX).stroke({ width: lw * 1.6, color: col, alpha: 0.95 });
         } else {
           const s = this.ghostSprite(n++);
@@ -193,12 +200,14 @@ export class CursorView {
           const w = it.w * TILE_PX;
           const h = (def.h || it.h) * FLOOR_PX;
           const top = cellBottom(it.floor) - h;
-          g.rect(it.x * TILE_PX, top, w, h).fill({ color: col, alpha: it.ok ? 0.1 : 0.22 });
+          g.rect(it.x * TILE_PX, top, w, h).fill({ color: col, alpha: it.ok ? 0.14 : 0.24 });
+          g.rect(it.x * TILE_PX, top, w, h).stroke({ width: lw * 3.2, color: HALO, alpha: 0.7 });
           g.rect(it.x * TILE_PX, top, w, h).stroke({ width: lw * 1.6, color: col, alpha: 0.95 });
           if (!it.ok) {
             const cx = it.x * TILE_PX + w / 2;
             const cy = top + h / 2;
             const r = Math.min(46, h * 0.18);
+            g.moveTo(cx - r, cy - r).lineTo(cx + r, cy + r).moveTo(cx + r, cy - r).lineTo(cx - r, cy + r).stroke({ width: lw * 3.6, color: HALO, alpha: 0.7 });
             g.moveTo(cx - r, cy - r).lineTo(cx + r, cy + r).moveTo(cx + r, cy - r).lineTo(cx - r, cy + r).stroke({ width: lw * 2.2, color: BAD, alpha: 0.95 });
           }
         }

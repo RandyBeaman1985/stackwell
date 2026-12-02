@@ -15,7 +15,20 @@ export interface ModalManager {
   closeAll(): void;
 }
 
-export function createModalManager(): ModalManager {
+/** Called when the first dialog opens and when the last one closes (the game pauses while any dialog is up). */
+export interface ModalHooks { opened?(): void; emptied?(): void }
+
+/** The first thing in a dialog that can take keyboard focus (skips disabled and hidden controls). */
+export function firstFocusable(root: HTMLElement): HTMLElement | null {
+  const usable = (e: HTMLElement): boolean => !(e as HTMLButtonElement).disabled && !e.hidden && !e.closest('[hidden], [inert]') && e.getAttribute('tabindex') !== '-1'
+    && !(e instanceof HTMLInputElement && e.type === 'hidden');
+  for (const sel of ['[autofocus]', '.primary', 'input, select, textarea', 'button:not(.dialog-x), a[href], [tabindex]', 'button']) {
+    for (const e of root.querySelectorAll<HTMLElement>(sel)) if (usable(e)) return e;
+  }
+  return null;
+}
+
+export function createModalManager(hooks: ModalHooks = {}): ModalManager {
   const el = h('div', { class: 'modal-layer' });
   const stack: Entry[] = [];
 
@@ -37,9 +50,10 @@ export function createModalManager(): ModalManager {
       entry.backdrop.remove();
       refreshState();
       try { spec.onClose?.(); } catch (err) { console.error(err); }
+      if (!stack.length) { try { hooks.emptied?.(); } catch (err) { console.error(err); } }
       const back = stack[stack.length - 1]?.backdrop.querySelector<HTMLElement>('.dialog');
       if (!back && prevFocus && document.contains(prevFocus)) prevFocus.focus();
-      else if (back) { const f = back.querySelector<HTMLElement>('button, input, select, [tabindex]'); f?.focus(); }
+      else if (back) (firstFocusable(back) ?? back).focus();
     };
     const content = spec.body(close);
     const closeBtn = h('button', { class: 'btn icon-btn sm dialog-x', type: 'button', 'aria-label': 'Close' }, icon('close'));
@@ -52,13 +66,16 @@ export function createModalManager(): ModalManager {
     backdrop.addEventListener('pointerdown', (e) => { if (e.target === backdrop && spec.dismissable !== false) close(); });
     const handle: ModalHandle = { close, el: dialog };
     const entry: Entry = { handle, spec, backdrop, prevFocus };
+    if (!stack.length) { try { hooks.opened?.(); } catch (err) { console.error(err); } }
     stack.push(entry);
     el.appendChild(backdrop);
     refreshState();
     queueMicrotask(() => {
       if (dialog.contains(document.activeElement)) return;
-      const pick = dialog.querySelector<HTMLElement>('[autofocus], .primary, input, select, button:not(.dialog-x)') ?? dialog.querySelector<HTMLElement>('button');
-      (pick ?? dialog).focus();
+      // a disabled button cannot take focus: pick the first control that can (the close button at worst)
+      const pick = firstFocusable(dialog);
+      if (pick) pick.focus();
+      else { dialog.tabIndex = -1; dialog.focus(); }
     });
     return handle;
   }

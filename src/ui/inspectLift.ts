@@ -5,7 +5,7 @@ import { simpleChart } from './charts';
 import { ticker } from './ctx';
 import type { UICtx } from './ctx';
 import { h, patch, setAttr, setText, tip, toggleClass } from './dom';
-import { floorLabel, MODE_HELP, MODE_LABEL, money, moneyK, num, PERIOD_HOURS, PERIOD_LABEL, waitText } from './format';
+import { floorLabel, keptFloorNote, MODE_HELP, MODE_LABEL, money, moneyK, num, PERIOD_HOURS, PERIOD_LABEL, waitText } from './format';
 import { icon } from './icons';
 import { badge, button, kv, meter, section } from './widgets';
 import type { InspectorView } from './inspector';
@@ -67,6 +67,7 @@ export function createLiftInspector(ctx: UICtx): InspectorView {
   const remBtn = button('Remove a car', () => { app.run({ type: 'removeCar', shaftId }, 'ui'); refresh(); }, { icon: icon('minus', 'icon sm') });
   tip(remBtn, 'Takes out the emptiest car; its riders step out and re-plan. Refund 40%.');
   refs.carBtns.append(addBtn, remBtn);
+  const carNote = h('p', { class: 'note car-note', hidden: true });
 
   // Shape: pick the top and bottom floor directly. Every option is checked with the sim, so the list
   // shows the price (or refund) of each choice and greys out the ones that cannot be built.
@@ -117,13 +118,15 @@ export function createLiftInspector(ctx: UICtx): InspectorView {
   const demoBtn = button('Demolish', async () => {
     const sh = ctx.sim().query.shaft(shaftId);
     if (!sh) return;
-    const ok = await ctx.confirm({ title: `Demolish ${sh.name || ROOM_DEFS[sh.kind].name}?`, body: `Riders will be dropped at the nearest floor. You get back about ${money(Math.round(sh.cost * 0.4))} (40%). Undo works for one game day.`, confirmLabel: 'Demolish', danger: true });
-    if (ok) { app.run({ type: 'demolishShaft', shaftId }, 'ui'); app.setView({ selection: null }); }
+    // refused up front (the game is over): say why instead of asking to confirm
+    if (!ctx.sim().check({ type: 'demolishShaft', shaftId }).ok) { app.run({ type: 'demolishShaft', shaftId }, 'ui'); return; }
+    const ok = await ctx.confirm({ title: `Demolish ${sh.name || ROOM_DEFS[sh.kind].name}?`, body: `Riders will be dropped at the nearest floor. You get back about ${money(Math.round(sh.cost * 0.4))} (40%).${keptFloorNote(ctx.sim().query.demolishKeeps('shaft', shaftId))} Undo works for one game day.`, confirmLabel: 'Demolish', danger: true });
+    if (ok && app.run({ type: 'demolishShaft', shaftId }, 'ui').ok) app.setView({ selection: null });
   }, { danger: true, icon: icon('demolish', 'icon sm') });
 
   root.append(
     h('div', { class: 'insp-title' }, refs.title), refs.sub, refs.status, refs.probs,
-    section('Cars', refs.cars, refs.carBtns),
+    section('Cars', refs.cars, refs.carBtns, carNote),
     upgSec,
     section('Floors', floorsWrap, h('p', { class: 'note', text: 'Untick a floor to make the lift skip it. Waiting counts people at the doors; typical wait is a smoothed average.' })),
     section('Schedule by time of day', refs.modes, homeField),
@@ -201,8 +204,12 @@ export function createLiftInspector(ctx: UICtx): InspectorView {
       setAttr(mEl, 'aria-valuenow', String(c.load));
       setText(li.querySelector('.car-pos')!, `at ${floorLabel(Math.round(c.pos))}${c.target !== null ? `, to ${floorLabel(c.target)}` : ''}`);
     });
-    (addBtn as HTMLButtonElement).disabled = sh.cars.length >= (rep.def.lift?.maxCars ?? 0);
+    // the sim's own check decides (full shaft, cash, charter): a button that looks live always works
+    const canAdd = ctx.sim().check({ type: 'addCar', shaftId });
+    (addBtn as HTMLButtonElement).disabled = !canAdd.ok;
     (remBtn as HTMLButtonElement).disabled = sh.cars.length <= 0;
+    carNote.hidden = canAdd.ok;
+    if (!canAdd.ok) setText(carNote, canAdd.text);
     setText(addBtn.querySelector('span')!, `Add a car (${moneyK(rep.def.lift?.perCar ?? 0)})`);
     upg.update(shaftId);
     upgSec.hidden = upg.el.hidden;

@@ -2,10 +2,11 @@
 import type { Tool } from '../app/contract';
 import type { BuildableId, BuildableInfo, Family, RentLevel } from '../sim';
 import { ROOM_DEFS } from '../sim';
+import { UNDO_WINDOW } from '../sim/constants';
 import type { Panel, UICtx } from './ctx';
 import { ticker } from './ctx';
 import { h, setAttr, setText, tip, toggleClass } from './dom';
-import { moneyK, money, RENT_LABEL, sizeText } from './format';
+import { foldText, moneyK, money, num, RENT_LABEL, sizeText } from './format';
 import { icon } from './icons';
 import { roomThumb } from './thumbs';
 
@@ -20,6 +21,8 @@ export interface PaletteApi extends Panel {
   selectCategory(i: number): void;
   stepCategory(d: number): void;
 }
+
+const fold = foldText;
 
 export function createPalette(ctx: UICtx): PaletteApi {
   const { app } = ctx;
@@ -50,7 +53,7 @@ export function createPalette(ctx: UICtx): PaletteApi {
   // ── tools ──
   const toolDefs: { kind: Tool['kind']; label: string; ic: Parameters<typeof icon>[0]; tip: string; key: string }[] = [
     { kind: 'inspect', label: 'Inspect', ic: 'inspect', tip: 'Inspect: click rooms, lifts and people to learn about them', key: 'I' },
-    { kind: 'demolish', label: 'Demolish', ic: 'demolish', tip: 'Demolish: remove rooms and lifts (refunds 40%; undo is allowed for a day)', key: 'X' },
+    { kind: 'demolish', label: 'Demolish', ic: 'demolish', tip: 'Demolish: remove rooms and lifts (refunds 40%; undo is allowed for a day). The floor stays to hold up what is above.', key: 'X' },
     { kind: 'rent', label: 'Rent', ic: 'rent', tip: 'Rent brush: paint the chosen rent level onto rooms', key: 'R' },
     { kind: 'eyedropper', label: 'Pick', ic: 'eyedropper', tip: 'Eyedropper: click a room to build more of the same', key: 'E' },
   ];
@@ -87,6 +90,26 @@ export function createPalette(ctx: UICtx): PaletteApi {
 
   const view = (): typeof app.view => app.view;
 
+  // ── locks ──
+  /** Is this id locked right now? Asks the sim, never a cached card. */
+  const isLocked = (id: BuildableId): boolean => app.sim.query.buildable().find((i) => i.id === id)?.locked ?? true;
+
+  /** What unlocks a locked room, with what is still missing when that charter is the next one. */
+  function lockText(info: BuildableInfo): string {
+    const cp = app.sim.query.charterProgress();
+    let need = '';
+    if (cp.next && cp.next.level === info.charter) {
+      const left = cp.next.requirements.filter((r) => !r.met);
+      if (left.length) need = ` Still needed: ${left.map((r) => (r.target > 1 ? `${r.label.toLowerCase()} ${num(Math.min(r.current, r.target))} of ${num(r.target)}` : r.label.toLowerCase())).join(', ')}.`;
+    } else if (cp.next) need = ` First earn charter ${cp.next.level}: ${cp.next.name}.`;
+    return `${info.name} is locked until charter ${info.charter}: ${ctx.charterName(info.charter)}.${need}`;
+  }
+
+  /** Refuse a locked room: one short toast that says what unlocks it. */
+  function refuse(info: BuildableInfo): void {
+    ctx.toast(lockText(info), 'warn');
+  }
+
   // ── cards ──
   function tooltipFor(info: BuildableInfo): HTMLElement {
     const def = ROOM_DEFS[info.id];
@@ -95,7 +118,7 @@ export function createPalette(ctx: UICtx): PaletteApi {
       h('div', { class: 'tip-meta', text: `${def.lift ? 'From ' : ''}${money(info.cost)} · ${sizeText(info.w, info.h)}${def.lift ? ' · ' + (def.lift.minCars === def.lift.maxCars ? '' : `${def.lift.minCars}–${def.lift.maxCars} cars`) : ''}` }),
       h('p', { text: info.description }),
     ];
-    if (info.locked) lines.push(h('p', { class: 'tip-warn', text: `Locked. Unlocks at charter ${info.charter}: ${ctx.charterName(info.charter)}.` }));
+    if (info.locked) lines.push(h('p', { class: 'tip-warn' }, icon('lock', 'icon xs'), ` ${lockText(info)}`));
     else if (!info.affordable) lines.push(h('p', { class: 'tip-warn', text: `You are ${money(info.cost - app.sim.state.cash)} short right now.` }));
     return h('div', { class: 'tip-rich' }, lines);
   }
@@ -113,8 +136,8 @@ export function createPalette(ctx: UICtx): PaletteApi {
       const b = h('button', { class: 'card', type: 'button', role: 'option', 'aria-selected': 'false', 'data-build': info.id, 'data-family': info.family },
         thumb, h('span', { class: 'card-text' }, name, sub), cost);
       b.addEventListener('click', () => {
-        const cur = cardInfo(info.id);
-        if (cur.locked) { ctx.toast(`${info.name} unlocks at charter ${cur.charter}: ${ctx.charterName(cur.charter)}.`, 'info'); return; }
+        // ask the sim at click time (the card's own state can be up to half a second old)
+        if (isLocked(info.id)) { refuse(app.sim.query.buildable().find((i) => i.id === info.id) ?? info); return; }
         // a card always arms its room (clicking the armed card again keeps it: Esc, right-click or Inspect drop the tool)
         const t = view().tool;
         if (t.kind === 'build' && t.id === info.id) return;
@@ -146,10 +169,11 @@ export function createPalette(ctx: UICtx): PaletteApi {
       setAttr(b, 'aria-disabled', info.locked ? 'true' : null);
       setText(cost, `${def.lift ? 'from ' : ''}${moneyK(info.cost)}`);
       sub.replaceChildren();
-      if (info.locked) sub.append(icon('lock', 'icon xs'), `Charter ${info.charter}: ${ctx.charterName(info.charter)}`);
+      if (info.locked) sub.append(icon('lock', 'icon xs'), `Unlocks at charter ${info.charter}: ${ctx.charterName(info.charter)}`);
       else if (!info.affordable) sub.append(icon('warning', 'icon xs'), `Need ${moneyK(Math.max(0, info.cost - app.sim.state.cash))} more`);
       else sub.append(def.lift ? `${info.w} wide, ${def.lift.minCars}+ car` : sizeText(info.w, info.h));
-      setAttr(b, 'aria-label', `${info.name}, ${money(info.cost)}${info.locked ? `, locked until charter ${info.charter}` : !info.affordable ? ', cannot afford yet' : ''}`);
+      setAttr(b, 'aria-label', `${info.name}, ${money(info.cost)}${info.locked ? `, locked: unlocks at charter ${info.charter}, ${ctx.charterName(info.charter)}` : !info.affordable ? ', cannot afford yet' : ''}`);
+      b.dataset['locked'] = info.locked ? 'true' : 'false';
     }
   }
 
@@ -158,12 +182,12 @@ export function createPalette(ctx: UICtx): PaletteApi {
   }
 
   function applyFilter(): void {
-    const q = query.trim().toLowerCase();
+    const q = fold(query.trim());
     const fam = CATEGORIES[cat]!.id;
     let n = 0;
     for (const [id, b] of cards) {
       const def = ROOM_DEFS[id];
-      const show = q ? def.name.toLowerCase().includes(q) || def.description.toLowerCase().includes(q) : def.family === fam;
+      const show = q ? fold(def.name).includes(q) || fold(def.description).includes(q) : def.family === fam;
       b.hidden = !show;
       if (show) n++;
     }
@@ -207,15 +231,25 @@ export function createPalette(ctx: UICtx): PaletteApi {
   });
   try { if (localStorage.getItem('stackwell.ui.paletteCollapsed') === '1') collapseBtn.click(); } catch { /* optional */ }
 
-  function syncTool(): void {
-    const t = app.view.tool;
+  /** `quiet`: a new tower replaced the old one (the app drops the tool anyway): no toast. */
+  function syncTool(quiet = false): void {
+    let t = app.view.tool;
+    // whatever put it in hand (eyedropper, tutorial outline, a stale card, a script), a locked room is never a tool
+    if (t.kind === 'build' && (!ROOM_DEFS[t.id] || isLocked(t.id))) {
+      const held = t.id;
+      const info = app.sim.query.buildable().find((i) => i.id === held);
+      app.setView({ tool: { kind: 'inspect' }, ghost: null });
+      if (info && !quiet) refuse(info);
+      t = app.view.tool;
+      if (t.kind === 'build') return; // a listener put another tool in hand; its own viewChanged syncs it
+    }
     for (const [k, b] of toolBtns) { const on = k === t.kind; setAttr(b, 'aria-pressed', String(on)); toggleClass(b, 'on', on); }
     for (const [id, b] of cards) { const on = t.kind === 'build' && t.id === id; setAttr(b, 'aria-selected', String(on)); toggleClass(b, 'on', on); }
     rentRow.hidden = t.kind !== 'rent';
     for (const b of rentBtns) { const on = b.dataset['rent'] === app.view.rentBrush; setAttr(b, 'aria-checked', String(on)); toggleClass(b, 'on', on); }
     let line = 'Tool: Inspect. Click anything in the tower.';
     if (t.kind === 'build') line = `Building: ${ROOM_DEFS[t.id].name}. Click to place, drag for a run. Esc or right-click to stop.`;
-    else if (t.kind === 'demolish') line = 'Tool: Demolish. Click a room or lift (or drag across several) to remove it.';
+    else if (t.kind === 'demolish') line = 'Tool: Demolish. Click a room or lift (or drag across several) to remove it. The floor stays to hold up what is above.';
     else if (t.kind === 'rent') line = `Tool: Rent brush (${RENT_LABEL[app.view.rentBrush]}). Click rooms to set their rent.`;
     else if (t.kind === 'eyedropper') line = 'Tool: Eyedropper. Click a room to build more of it.';
     setText(toolLine, line);
@@ -229,8 +263,11 @@ export function createPalette(ctx: UICtx): PaletteApi {
 
   function syncUndo(): void {
     const s = app.sim.state;
-    undoBtn.disabled = s.undo.length === 0;
-    redoBtn.disabled = s.redo.length === 0;
+    // undo only reaches entries inside the one-day window (the newest entry is the last to expire)
+    const last = s.undo[s.undo.length - 1];
+    const canUndo = !s.gameOver && !!last && s.tick - last.tick <= UNDO_WINDOW;
+    undoBtn.disabled = !canUndo;
+    redoBtn.disabled = !!s.gameOver || s.redo.length === 0;
   }
 
   app.on('viewChanged', (e) => { if (e.keys.some((k) => k === 'tool' || k === 'rentBrush')) syncTool(); });
@@ -245,7 +282,7 @@ export function createPalette(ctx: UICtx): PaletteApi {
   return {
     el,
     frame(dt) { if (slow(dt)) { updateCards(); syncUndo(); } },
-    reset() { buildCards(); syncTool(); syncUndo(); },
+    reset() { buildCards(); syncTool(true); syncUndo(); },
     focus() {
       if (el.classList.contains('collapsed')) collapseBtn.click();
       const t = app.view.tool;

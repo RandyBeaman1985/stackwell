@@ -143,7 +143,7 @@ describe('undo restores what a build carved and laid', () => {
     expect(checkInvariants(again)).toEqual([]);
   });
 
-  it('people standing where the slab would go keep it', () => {
+  it('people standing on floor an undo takes back step off it onto the nearest floor', () => {
     const sim = newSim();
     lobby(sim);
     must(sim, { type: 'cheat', cheat: 'money', amount: 500_000 });

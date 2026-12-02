@@ -6,6 +6,7 @@ import { moodBand } from '../sim';
 import { MOOD_COLORS } from '../app/contract';
 import { FLOOR_PX, LOT_PX, TILE_PX, feetY } from './geom';
 import { moodDot } from './effects';
+import { lerpU } from './interp';
 import type { MoodDot } from './effects';
 import type { Rect } from './geom';
 import type { PersonLod, Placed } from './logic';
@@ -29,15 +30,34 @@ interface Snap {
   band: Uint8Array; // 0 calm 1 uneasy 2 fuming
   born: Float64Array;
   prevIdx: Int32Array;
-  map: Map<number, number>;
+  /** ids ascending (the sim appends people with rising ids and compacts in order): look-ups are merge/binary search */
+  sorted: boolean;
+  /** id -> index, built only if the ids ever arrive out of order */
+  map: Map<number, number> | null;
 }
 
 function makeSnap(cap: number): Snap {
   return {
     n: 0, ids: new Int32Array(cap), x: new Float32Array(cap), y: new Float32Array(cap), vis: new Uint8Array(cap), dir: new Int8Array(cap),
     moving: new Uint8Array(cap), inCar: new Uint8Array(cap), look: new Uint16Array(cap), band: new Uint8Array(cap),
-    born: new Float64Array(cap), prevIdx: new Int32Array(cap), map: new Map(),
+    born: new Float64Array(cap), prevIdx: new Int32Array(cap), sorted: true, map: null,
   };
+}
+
+/** Index of `id` in a snapshot, or -1. */
+function indexOf(s: Snap, id: number): number {
+  if (!s.sorted) {
+    if (!s.map) { s.map = new Map(); for (let i = 0; i < s.n; i++) s.map.set(s.ids[i]!, i); }
+    return s.map.get(id) ?? -1;
+  }
+  let lo = 0, hi = s.n - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const v = s.ids[mid]!;
+    if (v === id) return mid;
+    if (v < id) lo = mid + 1; else hi = mid - 1;
+  }
+  return -1;
 }
 
 interface Fade { x: number; y: number; dir: number; look: number; t0: number; moving: boolean; edge: number }
@@ -69,10 +89,17 @@ export class PeopleView {
   private firstSnap = true;
   private lastAlpha = 0;
   stats: PeopleStats = { total: 0, drawn: 0, particles: 0, lod: 'full' };
+  /** The sim time (in ticks, fractional) people were drawn at this frame: perf harness measures its smoothness. */
+  motionTick = 0;
   private carMap = new Map<number, { shaft: Shaft; car: Car }>();
   private roomMap = new Map<number, Room>();
   private roomMapN = -1;
   private md: MoodDot = { size: 0, alpha: 1, ring: false };
+  /** per previous-snapshot index: its index in the current snapshot, or -1 (scratch, reused every tick) */
+  private prevToCur = new Int32Array(1024);
+  private readonly lookRoom = (id: number): Room | null => this.roomMap.get(id) ?? null;
+  private readonly lookCar = (id: number): { shaft: Shaft; car: Car } | null => this.carMap.get(id) ?? null;
+  private readonly look = { room: this.lookRoom, car: this.lookCar };
 
   constructor(private tex: Textures) {
     this.layer = new ParticleContainer({
@@ -87,8 +114,8 @@ export class PeopleView {
   reset(): void {
     this.cur.n = 0;
     this.prev.n = 0;
-    this.cur.map.clear();
-    this.prev.map.clear();
+    this.cur.map = this.prev.map = null;
+    this.cur.sorted = this.prev.sorted = true;
     this.fades.length = 0;
     this.lastTick = -1;
     this.firstSnap = true;
@@ -103,6 +130,7 @@ export class PeopleView {
     this.cap = c;
     this.cur = makeSnap(c);
     this.prev = makeSnap(c);
+    this.prevToCur = new Int32Array(c);
     this.lastTick = -1; // force a clean snapshot (no interpolation across the resize)
     this.firstSnap = true;
   }
@@ -117,7 +145,7 @@ export class PeopleView {
     this.prev = old;
     const cur = this.cur;
     const prev = this.prev;
-    cur.map.clear();
+    cur.map = null;
     cur.n = people.length;
     // lookups
     this.carMap.clear();
@@ -127,8 +155,14 @@ export class PeopleView {
       for (const r of s.rooms) this.roomMap.set(r.id, r);
       this.roomMapN = s.rooms.length;
     }
-    const look = { room: (id: number): Room | null => this.roomMap.get(id) ?? null, car: (id: number): { shaft: Shaft; car: Car } | null => this.carMap.get(id) ?? null };
+    const look = this.look;
     const pl = this.placed;
+    const p2c = this.prevToCur;
+    p2c.fill(-1, 0, prev.n);
+    // match people to the previous snapshot by id: a merge walk while both id lists ascend (no Map rebuilt per tick)
+    let sorted = true;
+    let lastId = -Infinity;
+    let pj = 0;
     const pa = this.tex.people;
     for (let i = 0; i < people.length; i++) {
       const p: Person = people[i]!;
@@ -141,9 +175,15 @@ export class PeopleView {
       cur.moving[i] = pl.moving ? 1 : 0;
       cur.inCar[i] = pl.inCar ? (this.carMap.get(p.car)?.car.phase === 'doors' ? 2 : 1) : 0;
       cur.band[i] = p.mood >= 55 ? 0 : p.mood >= 30 ? 1 : 2;
-      cur.map.set(p.id, i);
-      const j = prev.map.get(p.id);
-      if (j === undefined) {
+      if (p.id <= lastId) sorted = false;
+      lastId = p.id;
+      let j = -1;
+      if (sorted && prev.sorted) {
+        while (pj < prev.n && prev.ids[pj]! < p.id) pj++;
+        if (pj < prev.n && prev.ids[pj] === p.id) j = pj;
+      } else j = indexOf(prev, p.id);
+      if (j >= 0) p2c[j] = i;
+      if (j < 0) {
         cur.prevIdx[i] = -1;
         cur.born[i] = this.firstSnap ? -1e12 : now;
         const ri = pa.roleIndex(p.role);
@@ -158,13 +198,14 @@ export class PeopleView {
     if (!this.firstSnap) {
       for (let j = 0; j < prev.n; j++) {
         if (!prev.vis[j]) continue;
-        const i = cur.map.get(prev.ids[j]!);
-        if (i !== undefined && cur.vis[i]) continue;
+        const i = p2c[j]!;
+        if (i >= 0 && cur.vis[i]) continue;
         if (this.fades.length < MAX_FADES) {
           this.fades.push({ x: prev.x[j]!, y: prev.y[j]!, dir: prev.dir[j]!, look: prev.look[j]!, t0: now, moving: prev.moving[j] === 1, edge: streetEdge(prev.x[j]!, prev.y[j]!) });
         }
       }
     }
+    cur.sorted = sorted;
     this.firstSnap = false;
   }
 
@@ -187,7 +228,8 @@ export class PeopleView {
       this.snapshot(sim, now);
       this.lastTick = tick;
     }
-    this.lastAlpha = this.ticksDelta > 1 ? 1 : alpha;
+    this.lastAlpha = lerpU(this.ticksDelta, alpha);
+    this.motionTick = this.lastTick - this.ticksDelta * (1 - this.lastAlpha);
     const arr = this.layer.particleChildren;
     this.stats.total = this.cur.n;
     this.stats.lod = lod;
@@ -247,10 +289,11 @@ export class PeopleView {
       }
       drawn++;
       if (lod === 'dots') {
+        // a mood-coloured disc (diamond / triangle for colour-blind mood) with a dark rim: readable on any plan tile
         const p = this.particle(k);
-        p.texture = sh.pixel;
-        const size = Math.max(3, 3.6) * px;
-        p.scaleX = p.scaleY = size / 16;
+        p.texture = shapeFor[band]!;
+        const size = 5.5 * px;
+        p.scaleX = p.scaleY = size / 26;
         p.x = x;
         p.y = y - 30 * sc;
         p.tint = bandCol[band]!;
@@ -330,8 +373,8 @@ export class PeopleView {
 
   /** Interpolated world position of a person (feet), or null when not drawn. */
   positionOf(id: number): { x: number; y: number; height: number } | null {
-    const i = this.cur.map.get(id);
-    if (i === undefined || this.cur.vis[i] === 0) return null;
+    const i = indexOf(this.cur, id);
+    if (i < 0 || this.cur.vis[i] === 0) return null;
     let x = this.cur.x[i]!;
     let y = this.cur.y[i]!;
     const j = this.cur.prevIdx[i]!;

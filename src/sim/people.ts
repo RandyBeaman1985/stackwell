@@ -1,7 +1,7 @@
 // People: spawning/removal, trip execution (walk, flights, lift legs), arrival, re-planning,
 // and the hooks that keep people valid when the building changes under them.
 import {
-  ESC_COMFORT, ESC_TICKS, LOT_W, PARKING_SPACES, STAIR_COMFORT, STAIR_TICKS, TICKS_PER_HOUR, VISITOR_GIVE_UP, WALK_SPEED,
+  ESC_COMFORT, ESC_TICKS, LOT_W, fi, PARKING_SPACES, STAIR_COMFORT, STAIR_TICKS, TICKS_PER_HOUR, VISITOR_GIVE_UP, WALK_SPEED,
 } from './constants';
 import { earn, priceOf } from './economy';
 import { dequeue, enqueue, recordWait } from './lifts';
@@ -593,6 +593,35 @@ export function onRoomRemoved(ctx: Ctx, room: Room): void {
   room.members.length = 0;
   room.occupants = 0;
   for (const inc of s.incidents) if (inc.roomId === room.id) inc.roomId = -1;
+}
+
+/**
+ * Floor slab went away (bare floor that held nothing up any more): anyone standing on a removed tile steps to the
+ * nearest floor left on that storey (or, if the storey is gone, down to the street), and anyone walking on an affected
+ * storey re-plans, since the floor may now be split.
+ */
+export function onSlabRemoved(ctx: Ctx, tiles: readonly number[]): void {
+  const s = ctx.s;
+  const floors = new Set<number>();
+  for (let i = 0; i < tiles.length; i += 2) floors.add(tiles[i]!);
+  for (const p of s.people) {
+    if (p.flags & PersonFlag.Gone) continue;
+    if ((p.loc !== 'walk' && p.loc !== 'idle' && p.loc !== 'queue') || p.floor === 0 || !floors.has(p.floor)) continue;
+    const row = s.slab[fi(p.floor)]!;
+    const t = Math.min(LOT_W - 1, Math.max(0, Math.floor(p.x)));
+    if (row[t] === 1) {
+      if (p.loc === 'walk') { p.loc = 'idle'; p.route = null; p.next = s.tick; }
+      continue;
+    }
+    detachFromTransit(ctx, p);
+    let u = -1;
+    for (let d = 1; d < LOT_W && u < 0; d++) {
+      if (t - d >= 0 && row[t - d] === 1) u = t - d;
+      else if (t + d < LOT_W && row[t + d] === 1) u = t + d;
+    }
+    if (u >= 0) dropAt(ctx, p, p.floor, u + 0.5);
+    else dropAt(ctx, p, 0, p.x);
+  }
 }
 
 function dropRiders(ctx: Ctx, sh: Shaft, car: Car, filter: (p: Person) => boolean): void {

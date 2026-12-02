@@ -3,7 +3,8 @@ import { Application, Container } from 'pixi.js';
 import type { App, Renderer } from '../app/contract';
 import type { SimEvent } from '../sim';
 import { LOT_W, MAX_FLOOR, MIN_FLOOR } from '../sim';
-import { Camera } from './camera';
+import { Camera, safeFrame } from './camera';
+import type { SafeArea } from './camera';
 import { CursorView } from './cursor';
 import { AtmosphereView } from './atmosphere';
 import { CivicView } from './civic';
@@ -20,11 +21,15 @@ import { InputController } from './input';
 import { LiftsView } from './lifts';
 import { hourOfDay, nightAmount, personLod } from './logic';
 import { OverlayView } from './overlay';
+import { FloorRuler } from './floors';
+import { planAmount } from './legend';
 import { PeopleView } from './people';
 import { SkyView } from './sky';
 import { loadTextures } from './textures';
 import type { Textures } from './textures';
 import { TowerView } from './tower';
+import { coverCrop } from '../app/thumb';
+import type { Texture } from 'pixi.js';
 
 export interface RenderStats {
   frames: number;
@@ -49,6 +54,10 @@ export interface RenderStats {
   civic: number;
   guide: boolean;
   skyDim: number;
+  /** floor-number labels on screen */
+  floorLabels: number;
+  /** 0 = room art .. 1 = flat plan tiles (far zoom) */
+  plan: number;
 }
 
 /** Extra hooks used by the dev harness and tests. */
@@ -75,7 +84,14 @@ export interface RendererDebug {
   setLantern(on: boolean | null): void;
   /** number of effect particles by kind of check */
   weatherNow(): WeatherState;
+  /** CPU time per renderer phase since the last call (sum and worst frame, ms), then reset. For tests/perf. */
+  phases(): { frames: number; sum: Record<string, number>; max: Record<string, number> };
+  /** sim time (ticks, fractional) moving things were drawn at in the last frame */
+  motionTick(): number;
 }
+
+/** Renderer phases timed every frame (a dozen performance.now calls: negligible) for the perf harness. */
+const PHASES = ['setup', 'tower', 'street', 'atmos', 'lifts', 'roomLife', 'civic', 'people', 'fx', 'overlay', 'cursor', 'draw'] as const;
 
 export type StackwellRenderer = Renderer & { debug: RendererDebug };
 
@@ -102,6 +118,9 @@ export async function createRenderer(app: App, host: HTMLElement): Promise<Rende
   host.appendChild(canvas);
 
   const tex: Textures = await loadTextures();
+  // GPU upload queue: textures not yet on the GPU, uploaded a few per frame (see warmTextures)
+  const warmQueue: Texture[] = tex.all();
+  let thumbCanvas: HTMLCanvasElement | null = null;
 
   // ───── scene ─────
   const sky = new SkyView();
@@ -118,17 +137,20 @@ export async function createRenderer(app: App, host: HTMLElement): Promise<Rende
   const lifts = new LiftsView(tex, fx);
   const people = new PeopleView(tex);
   const overlay = new OverlayView();
+  const floors = new FloorRuler();
   const cursor = new CursorView(tex);
   world.addChild(
     ground, street.layer, street.lights, atmos.world, tower.glowLayer, tower.slabLayer, tower.roomLayer, tower.bloomLayer, roomLife.layer,
-    lifts.layer, lifts.carLayer, civic.layer, tower.darkLayer, tower.markLayer,
-    overlay.layer, people.layer, lifts.badgeLayer, fx.layer, tower.badgeLayer, guide.layer, cursor.layer, fx.top,
+    tower.planLayer, lifts.layer, lifts.carLayer, civic.layer, tower.darkLayer, tower.markLayer,
+    overlay.layer, people.layer, lifts.badgeLayer, fx.layer, tower.badgeLayer, floors.layer, guide.layer, cursor.layer, fx.top, tower.interiorMask,
   );
   pixi.stage.addChild(sky.root, world, atmos.screen);
+  // rain and the overcast grade fall outside the building: the cut-away interiors stay clear in any weather
+  atmos.screen.setMask({ mask: tower.interiorMask, inverse: true });
 
   const maxZoomFor = (d: number): number => Math.min(2, Math.max(1, d));
   const camera = new Camera({ bounds: worldBounds(), viewW: w0, viewH: h0, maxZoom: maxZoomFor(Math.min(3, window.devicePixelRatio || 1)) });
-  const input = new InputController({ app, canvas, camera, people, cursor });
+  const input = new InputController({ app, canvas, camera, people, cursor, fitTower: (instant) => fitToTower(instant, true) });
 
   let simRef = app.sim;
   let timeOverride: number | null = null;
@@ -144,26 +166,65 @@ export async function createRenderer(app: App, host: HTMLElement): Promise<Rende
   let weatherForce: WeatherKind | null = null;
   let flashUntil = 0;
   let lanternForce: boolean | null = null;
-  let boxSig = '';
+  let boxSig = NaN;
+  const phaseSum = new Float64Array(PHASES.length);
+  const phaseMax = new Float64Array(PHASES.length);
+  let phaseFrames = 0;
+  let phaseT = 0;
+  const mark = (i: number): void => {
+    const t = performance.now();
+    const d = t - phaseT;
+    phaseT = t;
+    phaseSum[i] = phaseSum[i]! + d;
+    if (d > phaseMax[i]!) phaseMax[i] = d;
+  };
 
-  const fitToTower = (instant: boolean): void => {
-    const rooms = app.sim.state.rooms;
-    if (!rooms.length) {
-      camera.centerOn((LOT_W / 2) * TILE_PX, -2.5 * FLOOR_PX, 0.3, true);
+  // the part of the canvas the game's chrome (HUD, build palette, status bar) leaves open, re-measured at most
+  // twice a second (layout reads are not free) and whenever a framing needs it
+  const safe: SafeArea = { l: 0, t: 0, r: 0, b: 0 };
+  let safeAt = -1e9;
+  const measureSafe = (now: number, force = false): SafeArea => {
+    if (!force && now - safeAt < 500) return safe;
+    safeAt = now;
+    safe.l = safe.t = safe.r = safe.b = 0;
+    if (app.view.screen !== 'game') return safe;
+    const cr = canvas.getBoundingClientRect();
+    const box = (sel: string): DOMRect | null => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? r : null;
+    };
+    const hud = box('.hud');
+    const pal = box('.palette');
+    const bar = box('.statusbar');
+    if (hud) safe.t = Math.max(0, hud.bottom - cr.top + 6);
+    if (pal && pal.left - cr.left < cr.width * 0.4) safe.l = Math.max(0, pal.right - cr.left + 6);
+    if (bar) safe.b = Math.max(0, cr.bottom - bar.top + 6);
+    return safe;
+  };
+
+  /** Frame the tower in the open part of the screen (whole: everything, else at a readable zoom; see safeFrame). */
+  const fitToTower = (instant: boolean, whole = false): void => {
+    const s = app.sim.state;
+    measureSafe(performance.now(), true);
+    if (!s.rooms.length && !s.shafts.length) {
+      const sx = safe.l + (camera.viewW - safe.l - safe.r) / 2;
+      camera.centerOn((LOT_W / 2) * TILE_PX - (sx - camera.viewW / 2) / 0.3, -2.5 * FLOOR_PX, 0.3, instant);
       return;
     }
-    let x0 = LOT_W, x1 = 0, f0 = MAX_FLOOR, f1 = MIN_FLOOR;
-    for (const r of rooms) {
-      x0 = Math.min(x0, r.x); x1 = Math.max(x1, r.x + r.w);
-      f0 = Math.min(f0, r.floor); f1 = Math.max(f1, r.floor + r.h);
-    }
-    // headroom above the roof for the HUD and the charter fireworks, a little below the street
-    const wpx = (x1 - x0) * TILE_PX + 12 * TILE_PX;
-    const hpx = (f1 - Math.min(f0, 0) + 7) * FLOOR_PX;
-    const z = Math.min(0.5, Math.min(camera.viewW / wpx, camera.viewH / hpx));
-    camera.centerOn(((x0 + x1) / 2) * TILE_PX, -((Math.min(f0, 0) + f1) / 2 + 2) * FLOOR_PX, z, instant);
+    const f = safeFrame(s.rooms, s.shafts, camera.viewW, camera.viewH, safe, TILE_PX, FLOOR_PX, LOT_W, 0.5, whole);
+    camera.centerOn(f.cx, f.cy, f.zoom, instant);
   };
   fitToTower(true);
+  /**
+   * The first framing of a new or loaded game can run before the HUD and palette are laid out: frame once more as
+   * soon as they are, but only if nobody has touched the camera since (the tutorial, a jump, a test or the player
+   * may already have), and give up after a second.
+   */
+  let refit: { n: number; cmds: number } | null = null;
+  const armRefit = (): void => { refit = { n: 60, cmds: camera.commands }; };
+  armRefit();
 
   const rebuild = (): void => {
     simRef = app.sim;
@@ -178,7 +239,9 @@ export async function createRenderer(app: App, host: HTMLElement): Promise<Rende
     pendingEvents = [];
     lastSelKey = '';
     camera.follow(null);
+    floors.reset();
     fitToTower(true);
+    armRefit();
   };
 
   const offs: (() => void)[] = [];
@@ -216,6 +279,8 @@ export async function createRenderer(app: App, host: HTMLElement): Promise<Rende
   const frame = (dtMs: number, alpha: number): void => {
     if (destroyed) return;
     const t0 = performance.now();
+    phaseT = t0;
+    phaseFrames++;
     if (app.sim !== simRef) rebuild();
     const sim = app.sim;
     const view = app.view;
@@ -236,6 +301,13 @@ export async function createRenderer(app: App, host: HTMLElement): Promise<Rende
       if (pos) camera.follow({ x: pos.x, y: pos.y - pos.height / 2 });
       else if (!sim.query.person(view.follow) || sim.query.person(view.follow)?.loc === 'offsite') { camera.follow(null); app.setView({ follow: null }); }
     } else camera.follow(null);
+    if (refit) {
+      if (camera.commands !== refit.cmds || camera.busy || view.follow !== null || --refit.n <= 0) refit = null;
+      else if (view.screen === 'game' && measureSafe(now, true).t > 0) {
+        fitToTower(true);
+        refit = null;
+      }
+    }
     input.frame(dtMs);
     camera.update(reduced ? Math.min(dtMs, 16) : dtMs);
 
@@ -260,25 +332,36 @@ export async function createRenderer(app: App, host: HTMLElement): Promise<Rende
     ground.tint = sky.ambientTint;
     tower.slabLayer.tint = sky.ambientTint;
 
-    tower.sync(sim, now, vis, night, reduced);
+    mark(0);
+    tower.sync(sim, now, vis, night, reduced, camera.zoom);
     tower.updateRoof(now, vis, reduced);
+    mark(1);
     street.setCover(tower.cover0, tower.coverVersion);
     street.update(now, vis, hour, night, wxState, reduced, sky.ambientTint, camera.zoom);
+    mark(2);
     atmos.update(now, dtMs, vis, camera.zoom, wxState, night, reduced, groundBuild.geom);
+    mark(3);
     lifts.update(sim, alpha, now, vis, reduced, camera.zoom, night);
+    mark(4);
     roomLife.update(sim, vis, now, hour, night, camera.zoom, reduced, dtMs);
+    mark(5);
     civic.update(sim, vis, now, night, camera.zoom, reduced, tower.roofTop ? { x0: tower.roofTop.x0, x1: tower.roofTop.x1, y: tower.roofTop.y } : null);
     guide.update(readGuide(view), now, camera.zoom, reduced);
+    mark(6);
     const lod = personLod(camera.zoom);
     people.update(sim, alpha, now, vis, camera.zoom, lod, { show: view.settings.showPeople, colorBlind: view.settings.colorBlindMood, reduced, moodOverlay: view.overlay === 'mood' });
+    mark(7);
     // lantern night: the festival incident drives the floating lanterns around the tower
     {
       let live = false;
       for (const inc of sim.state.incidents) if (inc.kind === 'lantern') { live = true; break; }
       fx.setLanternNight(lanternForce ?? live);
-      const tb = towerBox();
-      const sg = `${tb.x0}:${tb.x1}:${tb.roofY}`;
-      if (sg !== boxSig) { boxSig = sg; fx.setTowerBox(tb.x0, tb.x1, tb.roofY); }
+      // tower span for the lanterns, only when it changed (no per-frame allocation)
+      const rooms = simRef.state.rooms;
+      let bx0 = LOT_W, bx1 = 0, top = 0;
+      for (let i = 0; i < rooms.length; i++) { const r = rooms[i]!; if (r.x < bx0) bx0 = r.x; if (r.x + r.w > bx1) bx1 = r.x + r.w; if (r.floor + r.h > top) top = r.floor + r.h; }
+      const sg = rooms.length ? (bx0 * 256 + bx1) * 1024 + top : -1;
+      if (sg !== boxSig) { boxSig = sg; const tb = towerBox(); fx.setTowerBox(tb.x0, tb.x1, tb.roofY); }
     }
 
     // events -> effects
@@ -293,7 +376,7 @@ export async function createRenderer(app: App, host: HTMLElement): Promise<Rende
       for (const e of evs) {
         if (e.type === 'charter') {
           // the ceremony moment: frame the whole tower so the fireworks over its roof are on screen
-          if (app.view.follow === null) fitToTower(reduced);
+          if (app.view.follow === null) fitToTower(reduced, true);
           const c = towerBox();
           fx.zoom = camera.zoom;
           fx.startCelebration((c.x0 + c.x1) / 2, c.roofY, c.x1 - c.x0);
@@ -302,8 +385,11 @@ export async function createRenderer(app: App, host: HTMLElement): Promise<Rende
     }
     fx.syncIncidents(sim, now, dtMs, vis);
     fx.update(dtMs);
+    mark(8);
     overlay.update(sim, view.overlay, now, view.settings.colorBlindMood, camera.zoom);
     overlay.layoutLabels(vis, camera.zoom, view.overlay !== null);
+    floors.update(sim, vis, camera.zoom, measureSafe(now).l, view.screen === 'game', view.overlay !== null);
+    mark(9);
 
     // selection / follow marker
     const sel = view.selection;
@@ -327,6 +413,7 @@ export async function createRenderer(app: App, host: HTMLElement): Promise<Rende
       cursor.followMarker = pos ? { x: pos.x, y: pos.y, h: pos.height } : null;
     } else cursor.followMarker = null;
     cursor.update(now, camera.zoom, reduced);
+    mark(10);
 
     // Draw at most once per task. A caller that runs many frames back to back (catching up, or a test
     // fast-forwarding through app.frame) would otherwise queue hundreds of GPU frames in one go, and the
@@ -337,11 +424,29 @@ export async function createRenderer(app: App, host: HTMLElement): Promise<Rende
       queueMicrotask(() => { renderedThisTask = false; });
       pixi.render();
     }
+    mark(11);
+    warmTextures(t0);
     lastNow = now;
     frameCount++;
     frameTimes.push(performance.now() - t0);
     if (frameTimes.length > 600) frameTimes.shift();
   };
+
+  /**
+   * Upload queued textures while the frame has time left (about 4 ms of a 16.7 ms frame, counting the frame so
+   * far), so a texture's first use never pays for its upload and mipmaps inside a frame. One per frame minimum
+   * while the queue lasts; the whole art set is on the GPU within a second or two of boot (the title screen).
+   */
+  const WARM_BUDGET_MS = 6;
+  function warmTextures(frameStart: number): void {
+    let n = 0;
+    while (warmQueue.length && (n === 0 || performance.now() - frameStart < WARM_BUDGET_MS)) {
+      const t = warmQueue.pop()!;
+      n++;
+      if (t.destroyed || !t.source) continue;
+      try { pixi.renderer.texture.initSource(t.source); } catch { /* it uploads on first use instead */ }
+    }
+  }
 
   const debug: RendererDebug = {
     stats() {
@@ -367,6 +472,8 @@ export async function createRenderer(app: App, host: HTMLElement): Promise<Rende
         civic: civic.count,
         guide: guide.visible,
         skyDim: fx.skyDim,
+        floorLabels: floors.shown,
+        plan: planAmount(camera.zoom),
       };
     },
     resetStats() { frameTimes.length = 0; },
@@ -387,6 +494,15 @@ export async function createRenderer(app: App, host: HTMLElement): Promise<Rende
     },
     setLantern(on) { lanternForce = on; },
     weatherNow() { return wxState; },
+    motionTick() { return people.motionTick; },
+    phases() {
+      const sum: Record<string, number> = {};
+      const max: Record<string, number> = {};
+      PHASES.forEach((n, i) => { sum[n] = phaseSum[i]!; max[n] = phaseMax[i]!; });
+      const out = { frames: phaseFrames, sum, max };
+      phaseSum.fill(0); phaseMax.fill(0); phaseFrames = 0;
+      return out;
+    },
   };
 
   const renderer: StackwellRenderer = {
@@ -402,6 +518,22 @@ export async function createRenderer(app: App, host: HTMLElement): Promise<Rende
       pixi.render();
       return canvas.toDataURL('image/png');
     },
+    thumbnail(w, h) {
+      // draw the frame straight into a small canvas and encode that: a few ms, against 20 to 100+ ms for a
+      // full-size PNG. The drawing buffer is only intact in the task that rendered it: reuse this task's frame when
+      // there is one (the app autosaves right after renderer.frame), else draw one now.
+      if (!renderedThisTask) pixi.render();
+      const c = (thumbCanvas ??= document.createElement('canvas'));
+      if (c.width !== w) c.width = w;
+      if (c.height !== h) c.height = h;
+      const g = c.getContext('2d');
+      if (!g || !canvas.width || !canvas.height) return '';
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = 'high';
+      const { sx, sy, sw, sh } = coverCrop(canvas.width, canvas.height, w, h);
+      g.drawImage(canvas, sx, sy, sw, sh, 0, 0, w, h);
+      return c.toDataURL('image/jpeg', 0.6);
+    },
     destroy() {
       if (destroyed) return;
       destroyed = true;
@@ -410,6 +542,7 @@ export async function createRenderer(app: App, host: HTMLElement): Promise<Rende
       ro.disconnect();
       input.destroy();
       overlay.destroy();
+      floors.destroy();
       cursor.destroy();
       people.destroy();
       lifts.destroy();

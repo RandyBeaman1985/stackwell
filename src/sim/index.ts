@@ -1,4 +1,5 @@
 // Public entry point of the Stackwell simulation.
+import { pruneAllSlab } from './build';
 import { apply as applyCmd, check as checkCmd, redo as redoCmd, undo as undoCmd } from './commands';
 import { makeQueries } from './queries';
 import { parseSave, serializeState } from './save';
@@ -17,6 +18,7 @@ export {
 } from './constants';
 export { clockOf, formatTicks, periodOf } from './clock';
 export { moodBand } from './mood';
+export { fmt as formatMoney } from './economy';
 export { CHARTER_POP } from './charters';
 export { COMMISSIONS, MAX_TIER, MAX_LIFT_LEVEL, capacityOf, liftSpecOf, tierOf } from './rooms';
 export { LANTERN_THRESHOLDS, LANTERN_WEIGHTS } from './lantern';
@@ -26,9 +28,12 @@ class SimImpl implements Sim {
   private ctx: Ctx;
   readonly query: SimQueries;
 
-  constructor(state: GameState) {
+  constructor(state: GameState, loaded = false) {
     this.ctx = { s: state, w: createWorld(state), ev: [] };
     this.query = makeQueries(() => this.ctx);
+    // saves from before bare floor cleared itself may hold bare floor that carries nothing: clear it now, as any
+    // demolish would have (a no-op for saves made since)
+    if (loaded) pruneAllSlab(this.ctx);
   }
 
   get state(): Readonly<GameState> {
@@ -92,5 +97,5 @@ export function createSim(opts: CreateOptions): SimWithEvents {
 
 /** Throws SaveError on bad or unsupported data; migrates old versions. */
 export function loadSim(save: string): SimWithEvents {
-  return new SimImpl(parseSave(save));
+  return new SimImpl(parseSave(save), true);
 }

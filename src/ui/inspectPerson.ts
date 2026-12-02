@@ -1,5 +1,5 @@
 // Person inspector: what they are doing, why they feel this way, their route.
-import type { Leg } from '../sim';
+import type { Leg, MoodCause } from '../sim';
 import { ROOM_DEFS } from '../sim';
 import type { UICtx } from './ctx';
 import { h, patch, setAttr, setText, toggleClass } from './dom';
@@ -8,7 +8,12 @@ import { icon, moodFace } from './icons';
 import { button, meter, section } from './widgets';
 import type { InspectorView } from './inspector';
 
-const CAUSE_ICON: Record<string, string> = { wait: 'Waited', crowd: 'Crowded', walk: 'Long walk', stairs: 'Stairs', noise: 'Noise', dirt: 'Dirt', incident: 'Incident', outage: 'Power cut' };
+/** A plain-language label for every mood cause the sim records (a Record over the type, so a new code cannot slip through raw). */
+export const CAUSE_LABEL: Record<MoodCause, string> = {
+  wait: 'Waited', crowd: 'Crowded', walk: 'Long walk', stairs: 'Stairs', noise: 'Noise', dirt: 'Dirt', incident: 'Incident', outage: 'Power cut',
+  garden: 'Sky garden', amenity: 'Amenities', noRoute: 'Could not get there', full: 'Turned away', trip: 'Quick trip', clinic: 'Clinic visit',
+  festival: 'Lantern Night', waste: 'Rubbish', home: 'At home',
+};
 
 export function createPersonInspector(ctx: UICtx): InspectorView {
   const { app } = ctx;
@@ -77,7 +82,7 @@ export function createPersonInspector(ctx: UICtx): InspectorView {
     patch(why, rep.recent.map((e) => `${e.tick}${e.delta}`).join(','), () => rep.recent.length
       ? rep.recent.map((e) => h('li', { class: e.delta >= 0 ? 'up' : 'down' },
         h('span', { class: 'delta num', text: `${e.delta >= 0 ? '+' : '−'}${Math.abs(e.delta)}` }),
-        h('span', { class: 'why-text' }, h('strong', { text: CAUSE_ICON[e.cause] ?? e.cause }), ' ', e.text),
+        h('span', { class: 'why-text' }, h('strong', { text: CAUSE_LABEL[e.cause] ?? 'Mood' }), ' ', e.text),
         h('span', { class: 'why-time', text: tickLabel(e.tick) })))
       : [h('li', { class: 'more', text: 'Nothing has changed their mood lately.' })]);
     patch(legs, rep.legs.map((l) => `${l.k}${l.id}${l.from}${l.to}`).join(','), () => rep.legs.length ? rep.legs.map((l) => h('li', { text: legText(l) })) : [h('li', { class: 'more', text: 'No trip in progress.' })]);

@@ -45,15 +45,18 @@ lifts are running. Vertical traffic is the main puzzle.
 - **Saving.** Three manual save slots, autosave, and export and import to a file.
 - **Accessibility and settings.** Interface size, a colour-blind friendly mood palette
   (moods are also shown with a face and a word), reduced motion, volume controls and mute.
-- **Sound.** Sound effects are synthesised with WebAudio at runtime. Ambience and
-  generative music are built the same way, so the game ships no audio files.
+- **Sound.** Recorded music (five tracks) and recorded crowd ambience for the lobby,
+  offices, café and stairs, both made with ElevenLabs. Sound effects are synthesised with
+  WebAudio at runtime, and a synthesised score stands in if a recording cannot be loaded.
 - **Guided start.** A first-tower tutorial that you can skip.
 
 ## How to play
 
 The aim is to keep a growing tower moving and profitable. Start with a concourse on the
 ground floor, then add a lift shaft and a few rooms that people actually need. Watch the
-advisor and the lift waits, and add capacity where people queue.
+advisor and the lift waits, and add capacity where people queue. A floor needs a floor under it: demolish
+a room that something stands on and its floor stays behind as bare floor (an empty storey shell you can
+build into again), which clears away by itself once nothing rests on it. Dragging a lobby over itself extends it.
 
 ### Keyboard controls
 
@@ -80,6 +83,8 @@ cheat sheet.
 | `C` | Charter |
 | `T` | Tower overview |
 | `L` | Notification log |
+| `P` | Improvements (refits, lift upgrades, civic projects) |
+| `N` | Lantern Night |
 | `M` | Mute or unmute |
 | `?` or `F1` | Keyboard cheat sheet |
 
@@ -148,7 +153,7 @@ docs/            DESIGN.md (the design contract), SIM-API.md (simulation API ref
 src/sim/         Pure deterministic simulation: rooms, people, lifts, economy, saves
 src/render/      PixiJS v8 view of the simulation: camera, tower, people, lifts, sky
 src/ui/          DOM interface: HUD, build palette, inspectors, ledger, menus, tutorial
-src/audio/       WebAudio: synthesised sound effects, ambience and generative music
+src/audio/       WebAudio: recorded music and ambience, synthesised sound effects and fallback score
 src/app/         Boot, main loop, state store, keymap, settings, save slots
 tools/art/       Headless Blender scripts that model rooms and render sprites
 public/art/      Rendered sprites and manifest.json (output of tools/art)
@@ -184,6 +189,9 @@ API, read [`docs/SIM-API.md`](docs/SIM-API.md).
 Music: the five recorded tracks in `public/music` (title, morning, midday, evening and night) were generated
 with ElevenLabs Music for this project. The synthesised score in `src/audio/music.ts` remains as the fallback
 if a recording cannot be loaded.
+
+Ambience: the four recorded crowd beds in `public/ambience` (lobby, office, café and stairs) were made with
+ElevenLabs for this project.
 
 ## Licence
 

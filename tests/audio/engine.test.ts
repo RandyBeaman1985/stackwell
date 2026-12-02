@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { ALL_CUES, createAudio, type DebugAudioEngine, type SceneInfo } from '../../src/audio';
+import { ALL_CUES, createAudio, POLICY, type DebugAudioEngine, type SceneInfo } from '../../src/audio';
 import { CUES } from '../../src/audio/sfx';
 import { fakeFactory, type FakeParam } from './fakeContext';
 
@@ -73,23 +73,21 @@ describe('with a fake AudioContext', () => {
     for (const n of [...ctx.of('osc'), ...ctx.of('bufsrc')].slice(0, 200)) expect(n.started).toBe(true);
   });
 
-  it('rate-limits and voice-limits floods of lift.ding', async () => {
+  it('rate-limits floods of lift.ding to an occasional chime', async () => {
     const { e, f } = make();
+    e.setScene(scene());
     await e.unlock();
     const ctx = f.ctx();
     ctx.currentTime = 100;
     for (let i = 0; i < 50; i++) e.play('lift.ding');
-    expect(e.debug.played['lift.ding']).toBe(1); // same instant: cooldown
+    expect(e.debug.played['lift.ding']).toBe(1); // same instant
     expect(e.debug.dropped['lift.ding']).toBe(49);
-    // spread over time faster than the sounds decay: capped by polyphony
-    for (let i = 0; i < 50; i++) { ctx.currentTime += CUES['lift.ding'].cooldown + 0.001; e.play('lift.ding'); }
-    expect(e.debug.activeVoices('lift.ding')).toBeLessThanOrEqual(CUES['lift.ding'].voices);
-    expect((e.debug.played['lift.ding'] ?? 0)).toBeLessThan(20);
-    // later the voices have finished and it plays again
-    ctx.currentTime += 5;
-    const n = e.debug.played['lift.ding'] ?? 0;
-    e.play('lift.ding');
-    expect(e.debug.played['lift.ding']).toBe(n + 1);
+    // a request every 50 ms for a minute: a handful of chimes, never a stream
+    for (let i = 0; i < 1200; i++) { ctx.currentTime += 0.05; e.play('lift.ding'); }
+    expect(e.debug.activeVoices('lift.ding')).toBeLessThanOrEqual(POLICY['lift.ding'].voices);
+    expect(e.debug.played['lift.ding'] ?? 0).toBeLessThanOrEqual(1 + 60 / POLICY['lift.ding'].gap);
+    expect(e.debug.played['lift.ding'] ?? 0).toBeGreaterThanOrEqual(3);
+    expect(e.debug.dropReasons.gap ?? 0).toBeGreaterThan(0);
   });
 
   it('caps total voices across a storm of minor cues', async () => {
@@ -100,7 +98,7 @@ describe('with a fake AudioContext', () => {
       ctx.currentTime += 0.031;
       e.play('ui.click'); e.play('build.place'); e.play('money.income'); e.play('ui.toggle');
     }
-    expect(e.debug.totalVoices()).toBeLessThan(40);
+    expect(e.debug.totalVoices()).toBeLessThanOrEqual(10);
   });
 
   it('is deterministic for a given seed (sfx pitch drift)', async () => {
@@ -171,8 +169,10 @@ describe('with a fake AudioContext', () => {
     e.play('charter.earned');
     e.play('charter.final');
     expect(ctx.created.length - before).toBeGreaterThan(60);
-    for (let i = 0; i < 100; i++) { ctx.currentTime += 0.1; e.debug.pump(); }
-    expect(e.debug.ambienceClinks()).toBeGreaterThan(3);
+    for (let i = 0; i < 300; i++) { ctx.currentTime += 0.1; e.debug.pump(); }
+    // sparse: a clink every few seconds near busy cafés, not a patter
+    expect(e.debug.ambienceClinks()).toBeGreaterThanOrEqual(2);
+    expect(e.debug.ambienceClinks()).toBeLessThanOrEqual(12);
     e.setScene(scene({ visibleBusyFood: 0 }));
     const c0 = e.debug.ambienceClinks();
     for (let i = 0; i < 50; i++) { ctx.currentTime += 0.1; e.debug.pump(); }

@@ -4,6 +4,7 @@ import { LOT_W, MAX_FLOOR, MIN_FLOOR, ROOM_DEFS } from '../sim';
 import type { Panel, UICtx } from './ctx';
 import { ticker } from './ctx';
 import { h } from './dom';
+import { FAMILY_HEX } from '../render/familyColors';
 
 export interface MapLayout {
   lo: number; hi: number; w: number; h: number;
@@ -31,9 +32,8 @@ export function minimapLayout(s: Pick<GameState, 'rooms' | 'shafts'>, w: number,
   };
 }
 
-const FAMILY_COLOR: Record<Family, string> = {
-  work: '#7f9bb8', live: '#f0b04a', stay: '#b878bb', eat: '#ee6a58', shop: '#4fd1b0', leisure: '#86cf5c', service: '#8f9bb0', transit: '#c9d1e0',
-};
+/** the shared family colours (the same as --fam-* in tokens.css and the tower's plan tiles) */
+const FAMILY_COLOR: Record<Family, string> = FAMILY_HEX;
 
 export function createMinimap(ctx: UICtx): Panel {
   const W = 200, H = 150;

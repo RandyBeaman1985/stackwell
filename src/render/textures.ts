@@ -94,6 +94,12 @@ export interface Textures {
   sceneryProc(name: SceneryName): Texture;
   people: PeopleAtlas;
   fx: FxTextures;
+  /**
+   * Every loaded art texture (rooms, lifts, scenery), night and vacant states last: the renderer uploads them to
+   * the GPU a few per frame while idle, so the first sight of a room kind, nightfall or a new build never stalls
+   * a frame on texture upload and mipmap generation.
+   */
+  all(): Texture[];
   destroy(): void;
 }
 
@@ -353,6 +359,47 @@ function recolour(g: CanvasRenderingContext2D, y0: number, w: number, h: number,
   g.putImageData(img, 0, y0);
 }
 
+/**
+ * A dark, soft outline round each figure (about 2 texels), baked once into the atlas: people stay distinct from
+ * busy or dark room interiors at every zoom, at no cost per frame. Works per frame cell so nothing bleeds across.
+ */
+function outlineFrames(g: CanvasRenderingContext2D, y0: number, rows: number, fw: number, fh: number, cols: number): void {
+  const W = fw * cols, H = fh * rows;
+  const img = g.getImageData(0, y0, W, H);
+  const d = img.data;
+  const src = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) src[i] = d[i * 4 + 3]!;
+  const OFF: [number, number, number][] = [[-1, 0, 1], [1, 0, 1], [0, -1, 1], [0, 1, 1], [-1, -1, 0.8], [1, -1, 0.8], [-1, 1, 0.8], [1, 1, 0.8], [-2, 0, 0.55], [2, 0, 0.55], [0, -2, 0.55], [0, 2, 0.55]];
+  for (let y = 0; y < H; y++) {
+    const cy = y % fh;
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const a0 = src[i]!;
+      if (a0 >= 200) continue;
+      const cx = x % fw;
+      let m = 0;
+      for (const [dx, dy, k] of OFF) {
+        const nx = cx + dx, ny = cy + dy;
+        if (nx < 0 || nx >= fw || ny < 0 || ny >= fh) continue;
+        const v = (src[i + dy * W + dx]! / 255) * k;
+        if (v > m) m = v;
+      }
+      if (m <= 0.02) continue;
+      // composite the outline (16,19,28 at up to 0.72) under whatever is already there
+      const oa = m * 0.72;
+      const fa = a0 / 255;
+      const outA = fa + oa * (1 - fa);
+      if (outA <= 0) continue;
+      const j = i * 4;
+      d[j] = Math.round((d[j]! * fa + 16 * oa * (1 - fa)) / outA);
+      d[j + 1] = Math.round((d[j + 1]! * fa + 19 * oa * (1 - fa)) / outA);
+      d[j + 2] = Math.round((d[j + 2]! * fa + 28 * oa * (1 - fa)) / outA);
+      d[j + 3] = Math.round(outA * 255);
+    }
+  }
+  g.putImageData(img, 0, y0);
+}
+
 async function buildPeople(manifest: Manifest | null, missing: Set<string>): Promise<PeopleAtlas> {
   const sheets: (HTMLImageElement | null)[] = [];
   for (const role of SHEET_ROLES) {
@@ -402,6 +449,7 @@ async function buildPeople(manifest: Manifest | null, missing: Set<string>): Pro
       row++;
     }
   }
+  if (sheets.some((x) => x)) outlineFrames(g, SHAPE_ROW_H, row, PEOPLE_FRAME_W, PEOPLE_FRAME_H, 10);
   const source = Texture.from(c, true);
   source.source.scaleMode = 'linear';
   source.source.autoGenerateMipmaps = false;
@@ -437,6 +485,7 @@ export async function loadTextures(): Promise<Textures> {
   const carNightTex = new Map<string, Texture>();
   const sceneTex = new Map<string, Texture>();
   const owned: Texture[] = [];
+  const roomStateOf = new Map<Texture, string>();
   const jobs: Promise<void>[] = [];
   const queue = (f: ManifestFile, put: (t: Texture) => void): void => {
     jobs.push((async () => {
@@ -451,7 +500,10 @@ export async function loadTextures(): Promise<Textures> {
   };
   if (manifest) {
     for (const f of manifest.files) {
-      if (f.kind === 'room' && f.id && f.variant && f.state) queue(f, (t) => roomTex.set(`${f.id}.${f.variant}.${f.state}`, t));
+      if (f.kind === 'room' && f.id && f.variant && f.state) {
+        const st = f.state;
+        queue(f, (t) => { roomTex.set(`${f.id}.${f.variant}.${f.state}`, t); roomStateOf.set(t, st); });
+      }
       else if (f.kind === 'shaft' || f.kind === 'car') {
         // lifts/shaft.{kind}.{mid|top|bottom}[.night].png and lifts/car.{kind}.{open|closed}[.night].png
         const m = /lifts\/(shaft|car)\.([a-z]+)\.([a-z]+)(\.night)?\.png$/.exec(f.path);
@@ -509,6 +561,12 @@ export async function loadTextures(): Promise<Textures> {
     sceneryProc(name) { return fb(`scenery.${name}`, () => makeScenery(name)); },
     people,
     fx,
+    all() {
+      // the renderer pops from the end: put night / vacant art there (the day art of what is on screen gets
+      // uploaded by the first frames anyway)
+      const lit = (t: Texture): number => (roomStateOf.get(t) === 'day' ? 1 : 0);
+      return [...owned].sort((a, b) => lit(b) - lit(a));
+    },
     destroy() {
       for (const t of [...owned, ...fallbackCache.values(), ...Object.values(fx.badge), ...fx.flame, fx.glow, fx.puff, fx.spark, fx.confetti, fx.drop, fx.star, fx.coin, fx.pixel, fx.cone, fx.rain, fx.lantern, fx.beam, fx.ember]) t.destroy(true);
       for (const row of people.frames) for (const pal of row) for (const t of pal) t.destroy(false);

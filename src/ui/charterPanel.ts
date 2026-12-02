@@ -53,7 +53,17 @@ export function createCharterSheet(ctx: UICtx): SheetPanel {
         ...body);
     }));
   }
-  return { el, title: 'City charters', refreshMs: 1000, onOpen: refresh, refresh };
+  /** Open at the charter the tower holds now (with the next one's requirements below it), not at charter 1. */
+  function onOpen(): void {
+    refresh();
+    const rung = list.querySelector<HTMLElement>('.rung.current');
+    const sc = el.closest<HTMLElement>('.sheet-scroll') ?? el;
+    if (!rung) return;
+    const place = (): void => { sc.scrollTop += rung.getBoundingClientRect().top - sc.getBoundingClientRect().top - 8; };
+    place();
+    requestAnimationFrame(place); // again once the sheet has laid out
+  }
+  return { el, title: 'City charters', refreshMs: 1000, onOpen, refresh };
 }
 
 export function showCeremony(ctx: UICtx, level: number, name: string, onClose: () => void): void {

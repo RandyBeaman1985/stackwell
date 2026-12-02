@@ -3,7 +3,7 @@ import type { PolicyKey, RentLevel, Room, RoomKind } from '../sim';
 import { ROOM_DEFS } from '../sim';
 import type { SheetPanel, UICtx } from './ctx';
 import { h, patch, setText, toggleClass } from './dom';
-import { floorLabel, MODE_LABEL, money, moneyK, num, RENT_LABEL, waitText } from './format';
+import { floorLabel, foldText, MODE_LABEL, money, moneyK, num, RENT_LABEL, waitText } from './format';
 import { icon } from './icons';
 import { badge, button, segmented, section } from './widgets';
 import { improvementsOf } from './upgrades';
@@ -37,26 +37,27 @@ export function createOverviewSheet(ctx: UICtx): SheetPanel {
   const search = h('input', { class: 'input', type: 'search', placeholder: 'Filter by name or tenant', 'aria-label': 'Filter rooms by name or tenant' });
   const kindSel = h('select', { class: 'input', 'aria-label': 'Filter by room type' }) as HTMLSelectElement;
   const probCb = h('input', { type: 'checkbox', id: 'ov-prob' }) as HTMLInputElement;
-  search.addEventListener('input', () => { text = search.value.toLowerCase(); refresh(true); });
+  search.addEventListener('input', () => { text = foldText(search.value); refresh(true); });
   kindSel.addEventListener('change', () => { kindFilter = kindSel.value; refresh(true); });
   probCb.addEventListener('change', () => { onlyProblems = probCb.checked; refresh(true); });
   const filters = h('div', { class: 'filters' }, search, kindSel, h('label', { class: 'check', for: 'ov-prob' }, probCb, 'Only rooms with problems'));
 
-  const bulkTarget = h('select', { class: 'input', 'aria-label': 'Apply rent change to' }) as HTMLSelectElement;
+  const bulkTarget = h('select', { class: 'input', 'aria-label': 'Apply rent change to' },
+    h('option', { value: 'selected', text: 'selected rooms (0)' }), h('option', { value: 'shown', text: 'every room shown' })) as HTMLSelectElement;
   bulkTarget.addEventListener('change', () => updateBulk());
   const bulkNote = h('span', { class: 'note' });
   const bulkBtns = (['budget', 'fair', 'premium', 'luxe'] as RentLevel[]).map((lv) => {
     const b = h('button', { class: 'chip', type: 'button', text: RENT_LABEL[lv] });
     b.addEventListener('click', () => {
       const targets = (bulkTarget.value === 'selected' ? shown.filter((r) => selected.has(r.room.id)) : shown).filter((r) => r.rentable);
-      if (!targets.length) { ctx.toast('No rentable rooms in that selection.', 'info'); return; }
+      if (!targets.length) { ctx.toast('No rooms with rent or prices in that selection.', 'info'); return; }
       const res = app.run({ type: 'setRent', roomIds: targets.map((r) => r.room.id), level: lv }, 'ui');
-      if (res.ok) ctx.toast(`Set ${targets.length} ${targets.length === 1 ? 'room' : 'rooms'} to ${RENT_LABEL[lv]} rent.`, 'good');
+      if (res.ok) ctx.toast(`Set ${targets.length} ${targets.length === 1 ? 'room' : 'rooms'} to the ${RENT_LABEL[lv]} level.`, 'good');
       refresh(true);
     });
     return b;
   });
-  const bulk = h('div', { class: 'bulk' }, h('strong', { text: 'Set rent for' }), bulkTarget, ...bulkBtns, bulkNote);
+  const bulk = h('div', { class: 'bulk' }, h('strong', { text: 'Set rent and prices for' }), bulkTarget, ...bulkBtns, bulkNote);
 
   // bulk refit: same selection as the rent row; the sim's own check says what it would cost or why not
   const refitBtn = button('Refit', () => { void refitSelection(); }, { primary: true, cls: 'sm' });
@@ -152,7 +153,8 @@ export function createOverviewSheet(ctx: UICtx): SheetPanel {
     const q = ctx.sim().query;
     return ctx.sim().state.rooms.map((room) => {
       const def = ROOM_DEFS[room.kind];
-      const rentable = def.rentable || def.hotel || room.kind === 'shop';
+      // every room setRent accepts (the Rent brush paints the same set): rent for homes, offices, hotels; prices for the rest
+      const rentable = def.rentable || def.hotel || def.commercial;
       const refittable = q.refit(room.id) !== null;
       const reach = q.reachable(room.id);
       return {
@@ -170,10 +172,12 @@ export function createOverviewSheet(ctx: UICtx): SheetPanel {
       kindSel.replaceChildren(h('option', { value: '', text: 'All room types' }), ...kinds.map((k) => h('option', { value: k, text: ROOM_DEFS[k as RoomKind].name })));
       kindSel.value = kindFilter;
     }
-    if (!force && roomBody.contains(document.activeElement) && document.activeElement?.tagName !== 'INPUT') return;
+    // keyboard focus inside the table survives a rebuild: remember which row and control held it
+    const act = document.activeElement as HTMLElement | null;
+    const held = act && roomBody.contains(act) ? { id: act.closest('tr')?.dataset['id'] ?? '', cb: act.tagName === 'INPUT' } : null;
     let rows = roomRows();
     if (kindFilter) rows = rows.filter((r) => r.kind === kindFilter);
-    if (text) rows = rows.filter((r) => r.name.toLowerCase().includes(text) || r.tenant.toLowerCase().includes(text));
+    if (text) rows = rows.filter((r) => foldText(r.name).includes(text) || foldText(r.tenant).includes(text));
     if (onlyProblems) rows = rows.filter((r) => r.problems.length > 0);
     const cmp: Record<SortKey, (a: Row, b: Row) => number> = {
       name: (a, b) => a.name.localeCompare(b.name), floor: (a, b) => a.room.floor - b.room.floor || a.room.x - b.room.x,
@@ -192,7 +196,7 @@ export function createOverviewSheet(ctx: UICtx): SheetPanel {
       cb.addEventListener('change', () => { if (cb.checked) selected.add(r.room.id); else selected.delete(r.room.id); updateBulk(); });
       const jump = h('button', { class: 'link-btn', type: 'button' }, icon('jump', 'icon xs'), r.name);
       jump.addEventListener('click', () => { ctx.jumpToRoom(r.room.id, true); ctx.closeSheet(); });
-      return h('tr', { class: r.problems.length ? 'has-problem' : '' },
+      return h('tr', { class: r.problems.length ? 'has-problem' : '', 'data-id': r.room.id },
         h('td', { class: 'cb' }, cb), h('th', { scope: 'row' }, jump), h('td', { class: 'r num', text: floorLabel(r.room.floor) }),
         h('td', { text: r.tenant || (r.rentable ? '—' : '') }),
         h('td', { class: 'fitout', 'data-tier': r.tier, text: r.refittable ? (r.tier > 0 ? `Tier ${r.tier}` : '–') : '' }),
@@ -200,6 +204,12 @@ export function createOverviewSheet(ctx: UICtx): SheetPanel {
         h('td', { class: 'r num', text: r.income ? moneyK(r.income) : '–' }),
         h('td', {}, r.problems.length ? r.problems.map((p) => badge(p, p === 'Vacant' || p === 'Full' ? 'warn' : 'bad')) : h('span', { class: 'dim', text: 'None' })));
     }));
+    if (held && !roomBody.contains(document.activeElement)) {
+      const row = roomBody.querySelector<HTMLElement>(`tr[data-id="${held.id}"]`);
+      const back = row?.querySelector<HTMLElement>(held.cb ? 'input' : '.link-btn');
+      if (back) back.focus({ preventScroll: true });
+      else roomWrap.focus({ preventScroll: true }); // the row went away: stay in the table
+    }
     for (const th of roomHead.querySelectorAll<HTMLElement>('th[data-col]')) {
       const on = th.dataset['col'] === sortKey;
       th.setAttribute('aria-sort', on ? (sortDir === 1 ? 'ascending' : 'descending') : 'none');
@@ -207,9 +217,9 @@ export function createOverviewSheet(ctx: UICtx): SheetPanel {
     }
     allCb.checked = shown.length > 0 && selN === shown.length;
     setText(roomCount, `${num(shown.length)} of ${num(s.rooms.length)} rooms${shown.length > cap ? `, showing the first ${cap}` : ''}.`);
-    const prev = bulkTarget.value;
-    bulkTarget.replaceChildren(h('option', { value: 'selected', text: `selected rooms (${selN})` }), h('option', { value: 'shown', text: `every room shown (${shown.filter((r) => r.rentable).length} rentable)` }));
-    bulkTarget.value = prev === 'shown' ? 'shown' : 'selected';
+    // update the options in place: rebuilding them would close the list under the player's pointer
+    const shownOpt = bulkTarget.options[1];
+    if (shownOpt) shownOpt.text = `every room shown (${shown.filter((r) => r.rentable).length} with rent or prices)`;
     updateBulk();
   }
 
@@ -217,7 +227,7 @@ export function createOverviewSheet(ctx: UICtx): SheetPanel {
     const n = shown.filter((r) => selected.has(r.room.id)).length;
     const opt = bulkTarget.options[0];
     if (opt) opt.text = `selected rooms (${n})`;
-    setText(bulkNote, bulkTarget.value === 'selected' && n === 0 ? 'Tick rooms first, or pick “every room shown”.' : 'Only rentable rooms, hotel rooms and shops take a rent level.');
+    setText(bulkNote, bulkTarget.value === 'selected' && n === 0 ? 'Tick rooms first, or pick “every room shown”.' : 'Homes, offices and hotel rooms take a rent level; shops, food, leisure and parking take a price level.');
     updateRefit();
   }
 

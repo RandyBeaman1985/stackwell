@@ -9,12 +9,12 @@ import type {
 } from './contract';
 import { buildDemoTower } from './demo';
 import { Emitter } from './emitter';
-import { createAccumulator } from './loop';
+import { createAccumulator, TICK_BUDGET_MS } from './loop';
 import { tidyMoney } from './money';
 import { CachedSaveStore, openIdbKV, SaveStore } from './saves';
 import type { SaveKV, SaveStoreLike } from './saves';
 import { loadSettings, safeStorage, saveSettings, sanitizeSettings } from './settings';
-import { makeThumb } from './thumb';
+import { makeThumb, THUMB_H, THUMB_W } from './thumb';
 
 export interface AppOptions {
   storage?: Storage | null;
@@ -27,6 +27,8 @@ export interface AppOptions {
    * Tests pass `() => Promise<SaveKV>` to exercise the cached store, or leave it out to get the sync store.
    */
   saveKV?: () => Promise<SaveKV>;
+  /** Monotonic clock (ms) for the per-frame sim tick budget (default performance.now). */
+  clock?: () => number;
 }
 
 export interface AppHost extends App {
@@ -56,6 +58,7 @@ const same = (a: unknown, b: unknown): boolean => {
 export function createApp(opts: AppOptions = {}): AppHost {
   const storage = opts.storage === undefined ? safeStorage() : opts.storage;
   const now = opts.now ?? ((): number => Date.now());
+  const clock = opts.clock ?? ((): number => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
   const emitter = new Emitter();
   // Default (production) storage is IndexedDB; an explicit `storage` option without `saveKV` (unit tests) is localStorage-only.
   const kvOpener = opts.saveKV ?? (opts.storage === undefined && typeof indexedDB !== 'undefined' ? () => openIdbKV() : null);
@@ -194,11 +197,13 @@ export function createApp(opts: AppOptions = {}): AppHost {
   function save(slot: string): void {
     if (view.screen !== 'game') return;
     try {
-      const shot = safeScreenshot();
-      const info = slotInfo(slot);
+      // thumbnail: the renderer's small capture when it has one (a few ms), else a full screenshot shrunk in the
+      // background (encoding a full-size PNG costs 20 to 100+ ms on the main thread, a visible hitch per autosave)
+      const small = safeThumbnail();
+      const shot = small ? '' : safeScreenshot();
+      const info = small ? { ...slotInfo(slot), thumb: small } : slotInfo(slot);
       const res = saves.write(slot, sim.serialize(), info);
       if (res === true) settleSave(slot, { ok: true }); // sync store: the hook is not involved
-      // thumbnail: shrink in the background, attach when ready
       if (shot) void makeThumb(shot).then((t) => { if (t && !disposed) { saves.setThumb(slot, info.savedAt, t); emitter.emit({ type: 'saved', slot }); } });
     } catch (e) {
       const text = e instanceof SaveError ? e.message : 'Saving failed.';
@@ -209,6 +214,13 @@ export function createApp(opts: AppOptions = {}): AppHost {
 
   function safeScreenshot(): string {
     try { return renderer ? renderer.screenshot() : ''; } catch { return ''; }
+  }
+
+  function safeThumbnail(): string {
+    try {
+      const t = renderer?.thumbnail?.(THUMB_W, THUMB_H) ?? '';
+      return t.startsWith('data:image') ? t : '';
+    } catch { return ''; }
   }
 
   /** Version of a save's text, read from its header (state.version is the first key); null if unknown. */
@@ -291,10 +303,13 @@ export function createApp(opts: AppOptions = {}): AppHost {
       const dt = Math.max(0, Math.min(dtMs, 1000));
       const ticks = acc.advance(dt, view.speed, view.paused && view.screen === 'game');
       const events: SimEvent[] = sim.drainEvents();
+      const t0 = ticks > 1 ? clock() : 0;
       for (let i = 0; i < ticks; i++) {
         const ev = sim.step();
         if (ev.length) events.push(...ev);
         if (sim.state.gameOver) break;
+        // out of time for this frame: the rest run on the next frames (see TICK_BUDGET_MS)
+        if (i + 1 < ticks && clock() - t0 > TICK_BUDGET_MS) { acc.refund(ticks - i - 1); break; }
       }
       if (events.length) {
         emitter.emit({ type: 'simEvents', events });
@@ -305,11 +320,12 @@ export function createApp(opts: AppOptions = {}): AppHost {
         sinceSceneMs = 0;
         try { audio.setScene(buildScene(sim, view, vp())); } catch { /* audio is optional */ }
       }
+      renderer?.frame(dt, acc.alpha());
+      // after the renderer: the thumbnail can then reuse the frame just drawn instead of drawing another
       if (view.screen === 'game' && view.settings.autosaveMinutes > 0 && !view.paused) {
         sinceAutosaveMs += dt;
         if (sinceAutosaveMs >= view.settings.autosaveMinutes * 60_000) { sinceAutosaveMs = 0; app.autosave(); }
       }
-      renderer?.frame(dt, acc.alpha());
       ui?.frame(dt);
     },
     dispose() {

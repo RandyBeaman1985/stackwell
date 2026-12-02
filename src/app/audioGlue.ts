@@ -66,6 +66,18 @@ export function cuesForEvents(events: readonly SimEvent[], sim: Sim, vp: Viewpor
         push('tenant.moveIn', r?.floor, r ? r.x + r.w / 2 : undefined, 'in');
         break;
       }
+      case 'tenantNotice': {
+        // a tenant warning they may leave: a low grumble from their room
+        const r = sim.query.room(e.roomId);
+        push('people.grumble', r?.floor, r ? r.x + r.w / 2 : undefined, 'grumble');
+        break;
+      }
+      case 'guestCheckIn': {
+        // a hotel guest arriving: a soft hello, only heard from guests on screen and close up (governor)
+        const r = sim.query.room(e.roomId);
+        if (r) push('people.hello', r.floor, r.x + r.w / 2, 'hello');
+        break;
+      }
       case 'tenantOut': {
         const r = sim.query.room(e.roomId);
         push('tenant.moveOut', r?.floor, r ? r.x + r.w / 2 : undefined, 'out');
@@ -134,14 +146,24 @@ export function buildScene(sim: Sim, view: Readonly<ViewState>, vp: Viewport | n
   const s = sim.state;
   const clock = sim.query.clock();
   const x0 = vp?.x0 ?? 0, x1 = vp?.x1 ?? 120, f0 = vp?.floor0 ?? -6, f1 = vp?.floor1 ?? 60;
-  let busyFood = 0;
+  let busyFood = 0, foodRooms = 0, offices = 0;
+  // street-level lobby: the span of the floor-0 concourse tiles
+  let lobbyA = Infinity, lobbyB = -Infinity;
   for (const r of s.rooms) {
-    if ((r.kind === 'cafe' || r.kind === 'diner') && r.occupants > 0 && r.floor >= f0 - 1 && r.floor <= f1 + 1 && r.x < x1 && r.x + r.w > x0) busyFood += r.occupants;
+    if (r.kind === 'concourse' && r.floor === 0) { if (r.x < lobbyA) lobbyA = r.x; if (r.x + r.w > lobbyB) lobbyB = r.x + r.w; }
+    if (r.occupants <= 0 || r.floor < f0 - 1 || r.floor > f1 + 1 || r.x >= x1 || r.x + r.w <= x0) continue;
+    if (r.kind === 'cafe' || r.kind === 'diner') { busyFood += r.occupants; foodRooms++; }
+    else if (r.kind === 'office_s' || r.kind === 'office_l') offices++;
   }
-  let visible = 0;
+  const lobbyOn = f0 - 1 <= 0 && f1 + 1 >= 0;
+  let visible = 0, lobby = 0, walking = 0;
   for (const p of s.people) {
     if (p.loc === 'offsite') continue;
-    if (p.floor >= f0 - 1 && p.floor <= f1 + 1 && p.x >= x0 && p.x <= x1) visible++;
+    if (p.floor >= f0 - 1 && p.floor <= f1 + 1 && p.x >= x0 && p.x <= x1) {
+      visible++;
+      if (p.loc === 'walk' || p.loc === 'flight') walking++;
+      if (lobbyOn && p.floor === 0 && p.x >= lobbyA && p.x <= lobbyB && (p.loc === 'walk' || p.loc === 'idle' || p.loc === 'queue')) lobby++;
+    }
   }
   return {
     period: clock.period,
@@ -155,6 +177,10 @@ export function buildScene(sim: Sim, view: Readonly<ViewState>, vp: Viewport | n
     zoom: vp?.zoom ?? 1,
     screen: view.screen,
     incidentActive: s.incidents.some((i) => i.kind === 'fire' || i.kind === 'outage' || i.kind === 'breakdown' || i.kind === 'pipe'),
+    lobbyPeople: lobby,
+    walkingPeople: walking,
+    busyOffices: offices,
+    busyFoodRooms: foodRooms,
   };
 }
 

@@ -1,8 +1,8 @@
 // Command validation and application, plus undo/redo for build commands.
 import { CHARTER_NAMES, CONCOURSE_FLOORS, PERIODS, SLAB_COST, UNDO_LIMIT, UNDO_WINDOW } from './constants';
 import {
-  addCar, demolishRoom, demolishShaft, floorName, ok, placeRoom, placeShaft, removeCar, resizeShaft, validateResize,
-  restoreCarve, unlaySlab, validateRoom, validateShaft,
+  addCar, bareAfterRemoval, demolishRoom, layFootprint, demolishShaft, floorName, ok, placeRoom, placeShaft, pruneSlab, relaySlab, removeCar,
+  resizeShaft, unrelaySlab, validateResize, isLocked, lockedText, restoreCarve, unlaySlab, validateRoom, validateShaft,
 } from './build';
 import type { Placement } from './build';
 import { book, fmt } from './economy';
@@ -24,6 +24,14 @@ const MODES: readonly LiftMode[] = ['balanced', 'upPeak', 'downPeak', 'lunch', '
 
 const no = (reason: ReasonCode, text: string): CommandResult => ({ ok: false, reason, text });
 const fromPlacement = (p: Placement): CommandResult => (p.ok ? ok(p.cost, -1, p.text) : no(p.reason!, p.text));
+
+/** What a demolish leaves behind, for the confirm text: the floor stays wherever it holds something up. */
+export function keptFloorText(k: { tiles: number; above: boolean; below: boolean }): string {
+  if (!k.tiles) return '';
+  if (k.above && k.below) return 'the floor stays to hold up what is above and below';
+  if (k.below) return 'the floor stays to hold up the basement below';
+  return 'the floor stays to hold up what is above';
+}
 
 const BUILD_TYPES = new Set<Command['type']>(['placeRoom', 'placeShaft', 'resizeShaft', 'addCar', 'removeCar', 'demolishRoom', 'demolishShaft', 'refitRooms', 'upgradeShaft', 'commission']);
 
@@ -55,6 +63,7 @@ export function check(ctx: Ctx, cmd: Command): CommandResult {
       const sh = shaftOf(ctx, cmd.shaftId);
       if (!sh) return no('unknownTarget', 'That shaft no longer exists.');
       const spec = ROOM_DEFS[sh.kind].lift!;
+      if (isLocked(ctx, sh.kind)) return no('locked', lockedText(sh.kind));
       if (sh.cars.length >= spec.maxCars) return no('tooManyCars', `${ROOM_DEFS[sh.kind].name} shafts hold at most ${spec.maxCars} cars.`);
       if (spec.perCar > s.cash) return no('cash', `A car costs ${fmt(spec.perCar)}; you have ${fmt(s.cash)}.`);
       return ok(spec.perCar, sh.id, `Add a car: ${fmt(spec.perCar)}`);
@@ -70,13 +79,15 @@ export function check(ctx: Ctx, cmd: Command): CommandResult {
       const r = ctx.w.roomById.get(cmd.roomId);
       if (!r) return no('unknownTarget', 'That room no longer exists.');
       const refund = Math.round(r.cost * 0.4);
-      return ok(-refund, r.id, `Demolish ${ROOM_DEFS[r.kind].name}: refund ${fmt(refund)}${r.tenant ? `; ${r.tenant.name} will leave` : ''}`);
+      const kept = keptFloorText(bareAfterRemoval(ctx, 'room', r.id));
+      return ok(-refund, r.id, `Demolish ${ROOM_DEFS[r.kind].name}: refund ${fmt(refund)}${r.tenant ? `; ${r.tenant.name} will leave` : ''}${kept ? `; ${kept}` : ''}`);
     }
     case 'demolishShaft': {
       const sh = shaftOf(ctx, cmd.shaftId);
       if (!sh) return no('unknownTarget', 'That shaft no longer exists.');
       const refund = Math.round(sh.cost * 0.4);
-      return ok(-refund, sh.id, `Demolish ${ROOM_DEFS[sh.kind].name}: refund ${fmt(refund)}`);
+      const kept = keptFloorText(bareAfterRemoval(ctx, 'shaft', sh.id));
+      return ok(-refund, sh.id, `Demolish ${ROOM_DEFS[sh.kind].name}: refund ${fmt(refund)}${kept ? `; ${kept}` : ''}`);
     }
     case 'setRent': {
       if (!RENTS.includes(cmd.level)) return no('invalidArgs', 'Unknown rent level.');
@@ -155,8 +166,9 @@ export function apply(ctx: Ctx, cmd: Command, fromRedo = false): CommandResult {
     case 'placeRoom': {
       const p = validateRoom(ctx, cmd.kind, cmd.floor, cmd.x, cmd.w);
       const room = placeRoom(ctx, cmd.kind, cmd.floor, cmd.x, p);
-      staffRoom(ctx, room);
-      pushUndo(ctx, { kind: 'placeRoom', tick: s.tick, roomId: room.id, cost: p.cost, cmd, slab: p.slab }, fromRedo);
+      const more = (p.placed ?? [room.id]).filter((id) => id !== room.id);
+      for (const id of [room.id, ...more]) staffRoom(ctx, ctx.w.roomById.get(id)!);
+      pushUndo(ctx, { kind: 'placeRoom', tick: s.tick, roomId: room.id, cost: p.cost, cmd, slab: p.slab, ...(more.length ? { more } : {}) }, fromRedo);
       return ok(p.cost, room.id, `Built ${ROOM_DEFS[cmd.kind].name} for ${fmt(p.cost)}`);
     }
     case 'placeShaft': {
@@ -171,6 +183,8 @@ export function apply(ctx: Ctx, cmd: Command, fromRedo = false): CommandResult {
       const p = validateResize(ctx, sh, cmd.bottom, cmd.top);
       const before = { bottom: sh.bottom, top: sh.top };
       resizeShaft(ctx, sh, cmd.bottom, cmd.top, p);
+      // a cut-off part that holds nothing up goes with its floor; the rest stays as bare floor
+      if (cmd.bottom > before.bottom || cmd.top < before.top) pruneSlab(ctx, sh.x, sh.x + sh.w);
       pushUndo(ctx, { kind: 'resizeShaft', tick: s.tick, shaftId: sh.id, bottom: before.bottom, top: before.top, cost: p.cost, cmd, slab: p.slab, carve: p.carve ?? null }, fromRedo);
       return ok(p.cost, sh.id, p.text);
     }
@@ -195,14 +209,17 @@ export function apply(ctx: Ctx, cmd: Command, fromRedo = false): CommandResult {
         ctx.ev.push({ type: 'tenantOut', roomId: r.id, tenant: name, reason: 'demolished', text: `${name} left: the room was demolished.` });
       }
       const refund = demolishRoom(ctx, r);
-      pushUndo(ctx, { kind: 'demolishRoom', tick: s.tick, room: snapshot, refund, cmd }, fromRedo);
+      // its floor stays as bare floor wherever it holds something up; the rest goes with it
+      const slab = pruneSlab(ctx, r.x, r.x + r.w);
+      pushUndo(ctx, { kind: 'demolishRoom', tick: s.tick, room: snapshot, refund, cmd, ...(slab.length ? { slab } : {}) }, fromRedo);
       return ok(-refund, r.id, `Demolished, refund ${fmt(refund)}`);
     }
     case 'demolishShaft': {
       const sh = shaftOf(ctx, cmd.shaftId)!;
       const snapshot: Shaft = JSON.parse(JSON.stringify(sh)) as Shaft;
       const refund = demolishShaft(ctx, sh);
-      pushUndo(ctx, { kind: 'demolishShaft', tick: s.tick, shaft: snapshot, refund, cmd }, fromRedo);
+      const slab = pruneSlab(ctx, sh.x, sh.x + sh.w);
+      pushUndo(ctx, { kind: 'demolishShaft', tick: s.tick, shaft: snapshot, refund, cmd, ...(slab.length ? { slab } : {}) }, fromRedo);
       return ok(-refund, sh.id, `Demolished, refund ${fmt(refund)}`);
     }
     case 'refitRooms':
@@ -286,9 +303,13 @@ export function undo(ctx: Ctx): CommandResult {
     case 'placeRoom': {
       const r = ctx.w.roomById.get(e.roomId);
       if (!r) { s.undo.pop(); return no('undoExpired', 'That room is already gone.'); }
-      demolishRoom(ctx, r, 0);
-      // the floor laid for it goes too (unless someone stands on it or something rests on it)
-      const refund = e.cost - unlaySlab(ctx, e.slab) * SLAB_COST;
+      // a lobby run over existing lobby built several stretches: they all go together
+      const rooms = [r, ...(e.more ?? []).map((id) => ctx.w.roomById.get(id)).filter((q): q is Room => !!q)];
+      for (const q of rooms) demolishRoom(ctx, q, 0);
+      // the floor laid for it goes too, except where something rests on it (that stays as bare floor, not refunded)
+      let x0 = r.x, x1 = r.x + r.w;
+      for (const q of rooms) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x + q.w); }
+      const refund = e.cost - unlaySlab(ctx, e.slab, x0, x1) * SLAB_COST;
       book(ctx, refund, 'refund');
       res = ok(-refund, r.id, `Undid ${ROOM_DEFS[r.kind].name}, refunded ${fmt(refund)}`);
       break;
@@ -297,21 +318,25 @@ export function undo(ctx: Ctx): CommandResult {
       const sh = shaftOf(ctx, e.shaftId);
       if (!sh) { s.undo.pop(); return no('undoExpired', 'That shaft is already gone.'); }
       demolishShaft(ctx, sh, 0);
-      const refund = sh.cost - unlaySlab(ctx, e.slab) * SLAB_COST;
-      book(ctx, refund, 'refund');
-      // the lobby tiles the shaft carved out come back exactly as they were
+      // the lobby tiles the shaft carved out come back exactly as they were (before any floor is taken away)
       const back = restoreCarve(ctx, e.carve);
+      const refund = sh.cost - unlaySlab(ctx, e.slab, sh.x, sh.x + sh.w) * SLAB_COST;
+      book(ctx, refund, 'refund');
       if (back) book(ctx, -back, 'refund');
       res = ok(-(refund - back), sh.id, `Undid ${ROOM_DEFS[sh.kind].name}, refunded ${fmt(refund - back)}`);
       break;
     }
     case 'demolishRoom': {
       const snap = e.room;
+      // the floor the demolish cleared away comes back first, so the room stands exactly where it stood
+      const laid = relaySlab(ctx, e.slab);
       const p = validateRoom(ctx, snap.kind, snap.floor, snap.x, snap.w, [], 0);
-      if (!p.ok && p.reason !== 'locked' && p.reason !== 'cash') return no(p.reason!, `Cannot restore: ${p.text}`);
-      if (e.refund > s.cash) return no('cash', `Restoring costs ${fmt(e.refund)}; you have ${fmt(s.cash)}.`);
+      // a restore is a build: it obeys the charter like any other (cash is charged below at the refund price)
+      if (!p.ok && p.reason !== 'cash') { unrelaySlab(ctx, laid); return no(p.reason!, `Cannot restore: ${p.text}`); }
+      if (e.refund > s.cash) { unrelaySlab(ctx, laid); return no('cash', `Restoring costs ${fmt(e.refund)}; you have ${fmt(s.cash)}.`); }
       const room: Room = JSON.parse(JSON.stringify(snap)) as Room;
       room.tenant = null; room.members = []; room.occupants = 0; room.claimedBy = -1; room.accrued = 0;
+      layFootprint(ctx, room);
       s.rooms.push(room);
       indexRoom(ctx.w, room);
       book(ctx, -e.refund, 'construction');
@@ -323,9 +348,10 @@ export function undo(ctx: Ctx): CommandResult {
     }
     case 'demolishShaft': {
       const snap = e.shaft;
+      const laid = relaySlab(ctx, e.slab);
       const p = validateShaft(ctx, snap.kind, snap.x, snap.bottom, snap.top, Math.max(1, snap.cars.length), [], 0);
-      if (!p.ok && p.reason !== 'locked' && p.reason !== 'cash' && p.reason !== 'tooFewCars') return no(p.reason!, `Cannot restore: ${p.text}`);
-      if (e.refund > s.cash) return no('cash', `Restoring costs ${fmt(e.refund)}; you have ${fmt(s.cash)}.`);
+      if (!p.ok && p.reason !== 'cash' && p.reason !== 'tooFewCars') { unrelaySlab(ctx, laid); return no(p.reason!, `Cannot restore: ${p.text}`); }
+      if (e.refund > s.cash) { unrelaySlab(ctx, laid); return no('cash', `Restoring costs ${fmt(e.refund)}; you have ${fmt(s.cash)}.`); }
       const sh: Shaft = JSON.parse(JSON.stringify(snap)) as Shaft;
       for (const q of sh.queues) { q.up = []; q.down = []; }
       sh.assignUp.fill(-1); sh.assignDown.fill(-1);
@@ -344,11 +370,11 @@ export function undo(ctx: Ctx): CommandResult {
       resizeShaft(ctx, sh, e.bottom, e.top, { ...p, cost: -e.cost });
       let back = 0;
       if (e.cost > 0) {
-        // undoing an extension: take back the floor it laid and put the lobby tiles it carved back
-        const kept = unlaySlab(ctx, e.slab);
-        if (kept) book(ctx, -kept * SLAB_COST, 'refund');
+        // undoing an extension: put the lobby tiles it carved back, then take back the floor it laid
         back = restoreCarve(ctx, e.carve);
         if (back) book(ctx, -back, 'refund');
+        const kept = unlaySlab(ctx, e.slab, sh.x, sh.x + sh.w);
+        if (kept) book(ctx, -kept * SLAB_COST, 'refund');
         res = ok(-(e.cost - kept * SLAB_COST - back), sh.id, 'Undid shaft resize');
       } else {
         res = ok(-e.cost, sh.id, 'Undid shaft resize');
@@ -366,6 +392,7 @@ export function undo(ctx: Ctx): CommandResult {
     case 'removeCar': {
       const sh = shaftOf(ctx, e.shaftId);
       if (!sh) { s.undo.pop(); return no('undoExpired', 'That shaft is already gone.'); }
+      if (isLocked(ctx, sh.kind)) return no('locked', `Cannot put the car back: ${lockedText(sh.kind)}`);
       if (sh.cars.length >= ROOM_DEFS[sh.kind].lift!.maxCars) return no('tooManyCars', 'The shaft is full of cars.');
       if (e.refund > s.cash) return no('cash', 'Not enough cash to undo.');
       addCar(ctx, sh, false);

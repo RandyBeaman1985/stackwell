@@ -49,7 +49,7 @@ describe('ui shell', () => {
     expect(cards.length).toBe(app.sim.query.buildable().length);
     const esc = $('.card[data-build="escalator"]');
     expect(esc.classList.contains('locked')).toBe(true);
-    expect(esc.textContent).toMatch(/Charter 2: Corner Block/);
+    expect(esc.textContent).toMatch(/Unlocks at charter 2: Corner Block/);
     expect(esc.getAttribute('aria-disabled')).toBe('true');
   });
 

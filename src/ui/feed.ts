@@ -31,8 +31,10 @@ export function createToasts(ctx: UICtx): Toasts {
       const dupe = live.find((t) => t.node.dataset['text'] === text);
       if (dupe) { dupe.left = Math.max(dupe.left, 3000); return; }
       const hasTarget = !!target && (target.floor !== null || target.roomId >= 0 || target.shaftId >= 0);
-      const node = h(hasTarget ? 'button' : 'div', { class: `toast ${sev}`, 'data-text': text, type: hasTarget ? 'button' : undefined, role: sev === 'bad' ? 'alert' : 'status' },
-        icon(SEV_ICON[sev]), h('span', { class: 'toast-text' }, h('span', { class: 'sr-only', text: `${SEV_WORD[sev]}: ` }), text), hasTarget ? icon('jump', 'icon sm dim') : null);
+      // a div, not a button: it holds the Dismiss button, and buttons cannot nest. The jump is its own button.
+      const go = hasTarget ? h('button', { class: 'toast-go', type: 'button', 'aria-label': 'Show where in the tower' }, icon('jump', 'icon sm dim')) : null;
+      const node = h('div', { class: `toast ${sev}${hasTarget ? ' jumps' : ''}`, 'data-text': text, role: sev === 'bad' ? 'alert' : 'status' },
+        icon(SEV_ICON[sev]), h('span', { class: 'toast-text' }, h('span', { class: 'sr-only', text: `${SEV_WORD[sev]}: ` }), text), go);
       const t = { node, left: sev === 'warn' || sev === 'bad' ? 8000 : 5000 };
       node.addEventListener('click', () => { if (target && hasTarget) jumpToNote(ctx, target); dismiss(t); });
       const x = h('button', { class: 'toast-x', type: 'button', 'aria-label': 'Dismiss' }, icon('close', 'icon xs'));

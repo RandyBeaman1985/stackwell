@@ -43,6 +43,15 @@ export interface Settings {
   wheelMode?: 'auto' | 'pan' | 'zoom';
 }
 
+/**
+ * The overlay heat ramp (good -> bad), five evenly spaced stops. The renderer colours rooms with it and the overlay
+ * legend bar draws the same gradient, so a colour on a room means what it means on the legend.
+ */
+export const HEAT_RAMP = {
+  normal: [0x2fb8a6, 0x96cd5a, 0xf2c94c, 0xf08c3c, 0xd9366f],
+  colorBlind: [0x3b8fd9, 0x8cbebe, 0xf2c94c, 0xbe7878, 0x5a2a82],
+} as const;
+
 /** Mood colours. Renderer and UI must both read them from here. */
 export const MOOD_COLORS = {
   normal: { calm: 0x2fb8a6, uneasy: 0xf2a93b, fuming: 0xd9366f },
@@ -148,6 +157,11 @@ export interface Renderer {
   frame(dtMs: number, alpha: number): void;
   /** PNG data URL of the current view (for save thumbnails / tests). */
   screenshot(): string;
+  /**
+   * Small JPEG data URL of the current view, cover-cropped to w x h (additive, optional). Save thumbnails use
+   * it instead of `screenshot`, which encodes a full-size PNG on the main thread.
+   */
+  thumbnail?(w: number, h: number): string;
   destroy(): void;
 }
 

@@ -1,12 +1,19 @@
 import type { Rng } from './rng';
-import { makeImpulse, makeNoise, type SynthEnv } from './synth';
+import { drain, type Steps } from './slices';
+import { impulseSteps, noiseSteps, type SynthEnv } from './synth';
 
-/** The shared master chain: buses -> master -> compressor -> limiter -> out. */
+/** The shared master chain: buses -> master -> compressor -> limiter -> soft clip -> out. */
 export interface Graph {
   c: AudioContext;
   env: SynthEnv;
   master: GainNode;
+  /** sfx voices connect here; band-limited (40 Hz .. 9 kHz) before the master */
   sfx: GainNode;
+  /** the master's dynamics: gentle glue, then a fast limiter */
+  glue: DynamicsCompressorNode;
+  limiter: DynamicsCompressorNode;
+  /** last-resort soft clip after the limiter (null where WaveShaper is unavailable) */
+  clip: WaveShaperNode | null;
   /** reverb sends of sfx voices (tracks the sfx volume) */
   sfxWet: GainNode;
   /** music voices connect here (pre filter + duck) */
@@ -25,8 +32,15 @@ export interface Graph {
 }
 
 export function buildGraph(c: AudioContext, rng: Rng): Graph {
-  const white = makeNoise(c, rng, 3, 'white');
-  const pink = makeNoise(c, rng, 6, 'pink');
+  return drain(buildGraphSteps(c, rng));
+}
+
+/** buildGraph as a generator: the noise and reverb buffers are filled in small chunks (see slices.ts). */
+export function* buildGraphSteps(c: AudioContext, rng: Rng): Steps<Graph> {
+  const white = yield* noiseSteps(c, rng, 3, 'white');
+  const pink = yield* noiseSteps(c, rng, 6, 'pink');
+  const impulse = yield* impulseSteps(c, rng, 1.9, 2.6);
+  yield;
   const env: SynthEnv = { c, white, pink, rng };
 
   const master = c.createGain();
@@ -38,20 +52,42 @@ export function buildGraph(c: AudioContext, rng: Rng): Graph {
   glue.attack.value = 0.012;
   glue.release.value = 0.25;
   const limiter = c.createDynamicsCompressor();
-  limiter.threshold.value = -4;
+  limiter.threshold.value = -6;
   limiter.knee.value = 0;
   limiter.ratio.value = 20;
   limiter.attack.value = 0.002;
-  limiter.release.value = 0.1;
+  limiter.release.value = 0.12;
   const analyser = c.createAnalyser();
   analyser.fftSize = 2048;
   master.connect(glue);
   glue.connect(limiter);
-  limiter.connect(c.destination);
-  limiter.connect(analyser);
+  // the compressor's 2 ms attack can let a transient through: a soft clip keeps the output inside +-1
+  let clip: WaveShaperNode | null = null;
+  try {
+    clip = c.createWaveShaper();
+    clip.curve = softClipCurve(1024);
+    limiter.connect(clip);
+    clip.connect(c.destination);
+    clip.connect(analyser);
+  } catch {
+    clip = null;
+    limiter.connect(c.destination);
+    limiter.connect(analyser);
+  }
 
+  // sfx bus: trim sub rumble and fizz so stacked cues stay round
   const sfx = c.createGain();
-  sfx.connect(master);
+  const sfxHp = c.createBiquadFilter();
+  sfxHp.type = 'highpass';
+  sfxHp.frequency.value = 40;
+  sfxHp.Q.value = 0.5;
+  const sfxLp = c.createBiquadFilter();
+  sfxLp.type = 'lowpass';
+  sfxLp.frequency.value = 9000;
+  sfxLp.Q.value = 0.5;
+  sfx.connect(sfxHp);
+  sfxHp.connect(sfxLp);
+  sfxLp.connect(master);
   const sfxWet = c.createGain();
 
   const musicIn = c.createGain();
@@ -78,7 +114,7 @@ export function buildGraph(c: AudioContext, rng: Rng): Graph {
   // Shared reverb: sends from sfx and music.
   const reverbIn = c.createGain();
   const conv = c.createConvolver();
-  conv.buffer = makeImpulse(c, rng, 1.9, 2.6);
+  conv.buffer = impulse;
   const reverbOut = c.createGain();
   reverbOut.gain.value = 0.55;
   reverbIn.connect(conv);
@@ -90,7 +126,20 @@ export function buildGraph(c: AudioContext, rng: Rng): Graph {
   musicBus.connect(musicSend);
   musicSend.connect(reverbIn);
 
-  return { c, env, master, sfx, sfxWet, musicIn, musicFilter, musicDuck, musicBus, ambIn, ambDuck, ambBus, reverbIn, analyser, ambBase };
+  return { c, env, master, sfx, glue, limiter, clip, sfxWet, musicIn, musicFilter, musicDuck, musicBus, ambIn, ambDuck, ambBus, reverbIn, analyser, ambBase };
+}
+
+/** Transfer curve: unity up to 0.8, then a tanh knee that never exceeds 1. */
+export function softClipCurve(n: number): Float32Array<ArrayBuffer> {
+  const out = new Float32Array(n);
+  const knee = 0.8;
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    const a = Math.abs(x);
+    const y = a <= knee ? a : knee + (1 - knee) * Math.tanh((a - knee) / (1 - knee));
+    out[i] = Math.sign(x) * y;
+  }
+  return out;
 }
 
 /** Smoothly move a param. */

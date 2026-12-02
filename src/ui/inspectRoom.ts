@@ -2,10 +2,11 @@
 import type { Amenity, RentLevel, RoomProblem, SatParts } from '../sim';
 import { ROOM_DEFS } from '../sim';
 import { RENT_THRESHOLD } from '../sim/constants';
+import { priceOf } from '../sim/economy';
 import { simpleChart } from './charts';
 import type { UICtx } from './ctx';
 import { h, patch, setAttr, setText, tip, toggleClass } from './dom';
-import { floorLabel, money, moneyK, num, RENT_LABEL, tickLabel } from './format';
+import { floorLabel, keptFloorNote, money, moneyK, num, RENT_LABEL, tickLabel } from './format';
 import { icon, moodFace } from './icons';
 import { badge, button, meter, section, segmented } from './widgets';
 import { createRefitBlock } from './upgrades';
@@ -71,20 +72,23 @@ export function createRoomInspector(ctx: UICtx): InspectorView {
   const demoBtn = button('Demolish', async () => {
     const r = ctx.sim().query.room(roomId);
     if (!r) return;
+    // refused up front (the game is over): say why instead of asking to confirm
+    if (!ctx.sim().check({ type: 'demolishRoom', roomId }).ok) { app.run({ type: 'demolishRoom', roomId }, 'ui'); return; }
     const name = r.name || ROOM_DEFS[r.kind].name;
     const refund = Math.round(r.cost * 0.4);
     const ok = await ctx.confirm({
       title: `Demolish ${name}?`,
-      body: `Its tenants will move out. You get back about ${money(refund)} (40% of what it cost). You can undo this for one game day.`,
+      body: `Its tenants will move out. You get back about ${money(refund)} (40% of what it cost).${keptFloorNote(ctx.sim().query.demolishKeeps('room', roomId))} You can undo this for one game day.`,
       confirmLabel: 'Demolish', danger: true,
     });
-    if (ok) { app.run({ type: 'demolishRoom', roomId }, 'ui'); app.setView({ selection: null }); }
+    if (ok && app.run({ type: 'demolishRoom', roomId }, 'ui').ok) app.setView({ selection: null });
   }, { danger: true, icon: icon('demolish', 'icon sm') });
   const actions = h('div', { class: 'actions' }, jumpBtn, demoBtn);
 
   const satSec = section('Satisfaction', satMeter.el, satNote, parts);
   const probSec = section('Problems and fixes', problems);
   const rentSecW = section('Rent', rentSec);
+  const rentHead = rentSecW.querySelector('.sec-title')!;
   const refit = createRefitBlock(ctx);
   const refitSec = section('Fit-out', refit.el);
   const incSec = section('Income, last 14 days', income.el, incomeNote);
@@ -119,7 +123,10 @@ export function createRoomInspector(ctx: UICtx): InspectorView {
       for (const b of rep.breakdown) if (!worst || b.weight * (100 - b.value) > worst.weight * (100 - worst.value)) worst = b;
       const drag = worst ? Math.round(worst.weight * (100 - worst.value)) : 0;
       const keep = rep.satisfaction >= threshold;
-      setText(satNote, `${keep ? 'Safe' : 'At risk'}: tenants at the ${RENT_LABEL[room.rent]} level leave if satisfaction stays under ${threshold}. ` +
+      const lead = def.rentable ? `${keep ? 'Safe' : 'At risk'}: tenants at the ${RENT_LABEL[room.rent]} level leave if satisfaction stays under ${threshold}. `
+        : def.hotel ? `${keep ? 'Booking well' : 'Booking slowly'}: guests at the ${RENT_LABEL[room.rent]} level book less often while satisfaction is under ${threshold}. `
+          : `Happier customers come back more often; ${RENT_LABEL[room.rent]} prices ${room.rent === 'budget' || room.rent === 'fair' ? 'please them' : 'put some of them off'}. `;
+      setText(satNote, lead +
         (worst && drag >= 4 ? `Biggest drag: ${worst.label.toLowerCase()}, costing about ${drag} points.` : 'Nothing is dragging it down much.'));
       patch(parts, rep.breakdown.map((b) => `${b.key}${Math.round(b.value)}`).join(','), () => rep.breakdown.map((b) => {
         const help = PART_HELP[b.key];
@@ -135,16 +142,23 @@ export function createRoomInspector(ctx: UICtx): InspectorView {
     patch(problems, rep.problems.map((p) => p.code + p.text).join('|'), () => (rep.problems.length
       ? rep.problems.map((p) => h('li', { class: `problem ${p.code}` }, icon('warning', 'icon sm'), h('div', {}, h('strong', { text: p.text }), h('span', { class: 'fix', text: PROBLEM_FIX[p.code] }))))
       : [h('li', { class: 'ok' }, icon('check', 'icon sm'), 'No problems right now.')]));
-    const rentable = def.rentable || def.hotel || def.id === 'shop';
-    rentSecW.hidden = !rentable;
-    if (rentable) {
+    // the same rooms setRent (and the Rent brush) accepts: rent for homes, offices and hotels, prices for shops and food
+    const priced = def.rentable || def.hotel || def.commercial;
+    const rentable = def.rentable || def.hotel;
+    rentSecW.hidden = !priced;
+    if (priced) {
       rentSeg.set(room.rent);
+      setText(rentHead, rentable ? 'Rent' : 'Prices');
+      setAttr(rentSeg.el, 'aria-label', rentable ? 'Rent level' : 'Price level');
       const unit = def.hotel ? 'per night' : def.rentable ? 'per week' : 'per sale';
-      setText(rentNote, `Base ${money(Math.round(def.price))} ${unit} at Fair. Higher levels earn more but need happier tenants; lower levels fill faster.`);
+      const now = Math.round(priceOf(room));
+      setText(rentNote, rentable
+        ? `Now ${money(now)} ${unit} (Fair base ${money(Math.round(def.price))}). Higher levels earn more but need happier tenants; lower levels fill faster.`
+        : `Now ${money(now)} ${unit} (Fair base ${money(Math.round(def.price))}). Higher prices earn more per sale but draw fewer customers; lower prices bring more in.`);
     }
     refit.update(roomId);
     refitSec.hidden = refit.el.hidden;
-    incSec.hidden = !(rentable || def.commercial);
+    incSec.hidden = !priced;
     income.update({ values: rep.incomeHistory, labels: rep.incomeHistory.map((_, i) => (i === rep.incomeHistory.length - 1 ? 'Today' : `${rep.incomeHistory.length - 1 - i} days ago`)) });
     setText(incomeNote, `About ${money(rep.weeklyIncomeEstimate)} a week at the current setup.`);
     const lm = rep.lastMoveOut;

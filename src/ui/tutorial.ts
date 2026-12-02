@@ -6,7 +6,7 @@ import type { Panel, UICtx } from './ctx';
 import { ticker } from './ctx';
 import { h, setText, toggleClass } from './dom';
 import { icon } from './icons';
-import { advance, completeStep, CHAPTERS, skipTutorial, startChapters, startTutorial, STEPS, tutorialStatus } from './tutorialSteps';
+import { advance, completeStep, CHAPTERS, laterFlag, lessonLocked, skipTutorial, startChapters, startTutorial, STEPS, tutorialStatus } from './tutorialSteps';
 import type { TutorialStep } from './tutorialSteps';
 
 export interface TutorialUI extends Panel { start(): void; active(): boolean }
@@ -60,7 +60,13 @@ export function createTutorial(ctx: UICtx): TutorialUI {
 
   nextBtn.addEventListener('click', () => { if (step) { completeStep(ctx.sim(), step.id); update(); } });
   moreBtn.addEventListener('click', () => { startChapters(ctx.sim()); update(); });
-  skipStep.addEventListener('click', () => { if (step) { completeStep(ctx.sim(), step.id); update(); } });
+  skipStep.addEventListener('click', () => {
+    if (!step) return;
+    // a lesson whose rooms are still locked is only put aside: it comes back once they unlock
+    if (lessonLocked(ctx.sim(), step)) ctx.sim().apply({ type: 'tutorialFlag', flag: laterFlag(step.id), value: true });
+    else completeStep(ctx.sim(), step.id);
+    update();
+  });
   skipAll.addEventListener('click', async () => {
     const ok = await ctx.confirm({ title: 'Skip the tutorial?', body: 'You can start a new tower with the tutorial switched on any time from the title screen.', confirmLabel: 'Skip it' });
     if (ok) { skipTutorial(ctx.sim()); update(); }
@@ -100,13 +106,29 @@ export function createTutorial(ctx: UICtx): TutorialUI {
     // build cards: the armed card already shows as selected; otherwise a dashed "pick me" ring that cannot be
     // mistaken for the selected state (the old glow made the card look chosen while Inspect was still in hand)
     if (!holdsStepTool(s)) {
-      for (const id of s.build ?? []) {
+      // only rooms the player can build get the "pick me" ring: a ring on a locked card reads as "build this"
+      for (const id of stepBuilds(s)) {
         const card_ = ctx.root.querySelector<HTMLElement>(`.card[data-build="${id}"]`);
         if (card_ && !card_.hidden) add(card_, 'tut-point');
         else add(ctx.root.querySelector(`[data-tut="cat-${ROOM_DEFS[id].family}"]`), 'tut-point');
       }
     }
-    for (const sel of s.spot ?? []) add(ctx.root.querySelector(sel));
+    for (const sel of s.spot ?? []) {
+      const e = ctx.root.querySelector<HTMLElement>(sel);
+      if (e && foldedAway(e)) {
+        // the HUD folded this button into its More menu: point at More, and at the entry inside it once it opens
+        add(ctx.root.querySelector('.hud-more-btn'));
+        if (e.dataset['tut']) add(ctx.root.querySelector(`.hud-more-menu [data-tut-for="${e.dataset['tut']}"]`));
+      } else add(e);
+    }
+  }
+
+  /** Is this HUD panel button folded into the More menu right now (narrow window or large interface)? */
+  function foldedAway(e: HTMLElement): boolean {
+    const tier = e.dataset['fold'];
+    const hud = e.closest('.hud');
+    if (!tier || !hud) return false;
+    return hud.classList.contains(`fit-fold${tier}`) || (hud.classList.contains('fit-fold2') && !!e.closest('.hud-panels'));
   }
 
   /** Put the on-canvas outline where the step says to build (or clear it). setView ignores an unchanged guide. */
@@ -120,8 +142,9 @@ export function createTutorial(ctx: UICtx): TutorialUI {
       guideKey = key;
       g = s.guide({ sim, view: app.view });
       // what a press inside the outline builds (the renderer arms it if another tool is in hand)
+      // a step whose rooms are all still locked outlines nothing: a press there would have nothing to build
       const builds = stepBuilds(s);
-      if (g && builds.length) g = { ...g, builds };
+      if (g && s.build?.length) g = builds.length ? { ...g, builds } : null;
     } else guideKey = '';
     app.setView({ guide: g });
   }
@@ -164,7 +187,7 @@ export function createTutorial(ctx: UICtx): TutorialUI {
   function update(): void {
     const st = tutorialStatus(ctx.sim());
     if (app.view.screen !== 'game' || st !== 'active') { el.hidden = true; step = null; clearSpot(); setGuide(null); return; }
-    const c = { sim: ctx.sim(), view: app.view };
+    const c = { sim: ctx.sim(), view: app.view, sheet: ctx.currentSheet() };
     const a = advance(c);
     if (!a.step) { el.hidden = true; step = null; clearSpot(); setGuide(null); return; }
     el.hidden = false;
@@ -178,8 +201,10 @@ export function createTutorial(ctx: UICtx): TutorialUI {
       // a step that builds puts its room in hand; a step that does not (watch, click a person) puts the last one down
       if (step.build?.length) arm(step, true);
       else if (app.view.tool.kind === 'build') app.setView({ tool: { kind: 'inspect' }, ghost: null });
+      // the closing card is not a lesson: n lessons, then "Course complete"
+      const lessons = CHAPTERS.filter((c) => !c.manual).length;
       const chapterNo = chapter ? CHAPTERS.indexOf(step) + 1 : 0;
-      setText(eyebrow, chapter ? `Lesson ${chapterNo} of ${CHAPTERS.length - 1}` : `Step ${a.index + 1} of ${STEPS.length}`);
+      setText(eyebrow, !chapter ? `Step ${a.index + 1} of ${STEPS.length}` : step.manual ? `Course complete · ${lessons} of ${lessons} lessons` : `Lesson ${chapterNo} of ${lessons}`);
       setText(title, step.title);
       setText(pillText, `${chapter ? 'Lesson' : 'Tutorial'}: ${step.title}`);
       dots.hidden = chapter;
@@ -189,11 +214,12 @@ export function createTutorial(ctx: UICtx): TutorialUI {
       setText(nextBtn, finishStep ? 'Finish tutorial' : 'Done');
       moreBtn.hidden = !finishStep;
       skipStep.hidden = !!step.manual;
-      setText(skipStep, chapter ? 'Skip this lesson' : 'Skip this step');
       skipAll.hidden = false;
       el.dataset['step'] = step.id;
     }
     arm(step, false);
+    // the label follows the charter: a locked lesson is put aside for now, an open one skipped for good
+    setText(skipStep, chapter ? (lessonLocked(c.sim, step) ? 'Skip this lesson for now' : 'Skip this lesson') : 'Skip this step');
     setText(body, step.liveText ? step.liveText(c) : step.text);
     spotlight(step);
     setGuide(step);

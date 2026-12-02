@@ -3,7 +3,7 @@ import type { OverlayKind } from '../sim';
 import { moodBand } from '../sim';
 import type { Panel, UICtx } from './ctx';
 import { ticker } from './ctx';
-import { h, setAttr, setText, tip, toggleClass } from './dom';
+import { h, hideTip, setAttr, setText, tip, toggleClass } from './dom';
 import { compact, money, num, PERIOD_LABEL, signedMoney } from './format';
 import { icon, moodFace } from './icons';
 
@@ -28,6 +28,8 @@ export function createHud(ctx: UICtx): Panel & { setUnread(n: number): void; clo
   tip(nameBtn, 'Rename your tower');
   const nameBox = h('div', { class: 'hud-namebox' }, nameBtn);
   let editing = false;
+  /** set when the HUD may no longer fit its row (resize, interface size, rename): refit on the next frame */
+  let needFit = true;
   nameBtn.addEventListener('click', () => {
     if (editing) return;
     editing = true;
@@ -38,9 +40,17 @@ export function createHud(ctx: UICtx): Panel & { setUnread(n: number): void; clo
       const v = input.value.trim();
       if (commit && v && v !== app.sim.state.name) app.run({ type: 'rename', target: 'tower', id: 0, name: v }, 'ui');
       input.replaceWith(nameBtn);
-      nameBtn.focus();
+      setText(nameText, app.sim.state.name);
+      nameBtn.focus({ preventScroll: true });
+      hideTip();
+      fitSoon();
     };
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(true); else if (e.key === 'Escape') { e.stopPropagation(); done(false); } });
+    // preventDefault: the Enter that commits must not go on to "click" the name button it hands focus back to
+    // (that reopened the editor and every later shortcut was typed into it)
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
+    });
     input.addEventListener('blur', () => done(true));
     nameBtn.replaceWith(input);
     input.focus();
@@ -75,7 +85,9 @@ export function createHud(ctx: UICtx): Panel & { setUnread(n: number): void; clo
   const cashStat = h('div', { class: 'stat stat-cash', tabindex: 0, role: 'group' }, h('span', { class: 'stat-label', text: 'Cash' }), cashVal, cashDelta);
   tip(cashStat, () => `${money(app.sim.state.cash)} in the bank.${app.sim.state.cash < 0 ? ' You are in the red: nothing new can be built until cash recovers.' : ''}`);
   const popVal = h('span', { class: 'stat-val num' });
-  const popStat = h('div', { class: 'stat', tabindex: 0, role: 'group' }, h('span', { class: 'stat-label', text: 'Population' }), popVal);
+  // the short label shows when the HUD is squeezed (narrow window or a large interface size)
+  const popLabel = h('span', { class: 'stat-label' }, h('span', { class: 'sl-full', text: 'Population' }), h('span', { class: 'sl-short', text: 'Pop.', 'aria-hidden': 'true' }));
+  const popStat = h('div', { class: 'stat stat-pop', tabindex: 0, role: 'group' }, popLabel, popVal);
   tip(popStat, () => {
     const st = app.sim.state.stats;
     return `${num(st.population)} people count toward charters: ${num(st.workers)} workers, ${num(st.residents)} residents, ${num(st.guests)} guests and about ${num(st.avgVisitors)} visitors a day.`;
@@ -95,7 +107,8 @@ export function createHud(ctx: UICtx): Panel & { setUnread(n: number): void; clo
   const clockSub = h('span', { class: 'clock-sub' });
   const pausedTag = h('span', { class: 'paused-tag', text: 'Paused', hidden: true });
   const clockEl = h('div', { class: 'stat stat-clock', tabindex: 0, role: 'group' }, clockIcon, h('span', { class: 'clock-col' }, clockText, clockSub), pausedTag);
-  tip(clockEl, 'One game day lasts about three real minutes at normal speed. Rent is collected on Monday at 06:00.');
+  tip(clockEl, () => `${app.sim.query.summary().clock.label}. ${app.sim.state.gameOver ? 'The game is over: time has stopped.' : 'One game day lasts about three real minutes at normal speed. Rent is collected on Monday at 06:00.'}`);
+  let shortClock = false;
 
   // ── speed ──
   const speedBtns: Record<string, HTMLButtonElement> = {};
@@ -121,12 +134,20 @@ export function createHud(ctx: UICtx): Panel & { setUnread(n: number): void; clo
   for (const o of OVERLAYS) {
     const b = h('button', { class: 'menu-item', type: 'button', role: 'menuitemradio', 'aria-checked': 'false', 'data-ov': o.id ?? 'off' },
       h('span', { class: 'mi-title', text: o.label }), h('span', { class: 'mi-desc', text: o.desc }));
-    b.addEventListener('click', () => { app.setView({ overlay: o.id }); closeOv(); ovBtn.focus(); });
+    b.addEventListener('click', (e) => {
+      app.setView({ overlay: o.id });
+      closeOv();
+      // keyboard users get their focus back on the picker; a mouse user does not, so its tooltip
+      // (shown on focus) cannot linger over the speed buttons
+      if (e.detail === 0) ovBtn.focus({ preventScroll: true });
+      hideTip();
+    });
     ovMenu.appendChild(b);
   }
   const closeOv = (): void => { ovMenu.hidden = true; setAttr(ovBtn, 'aria-expanded', 'false'); };
   ovBtn.addEventListener('click', () => {
     const open = ovMenu.hidden;
+    if (open) closeMore();
     ovMenu.hidden = !open;
     setAttr(ovBtn, 'aria-expanded', String(open));
     if (open) (ovMenu.querySelector('[aria-checked="true"]') as HTMLElement | null)?.focus();
@@ -165,12 +186,136 @@ export function createHud(ctx: UICtx): Panel & { setUnread(n: number): void; clo
   const saveBtn = panelBtn('Save game', 'save', 'Save to a slot (Ctrl or Cmd + S)', () => ctx.openSaves('save'));
   const menuBtn = panelBtn('Menu', 'menu', 'Menu (Esc)', () => ctx.openMenu());
 
-  const bar = h('header', { class: 'hud', role: 'banner' },
-    h('div', { class: 'hud-left' }, nameBox, charterBtn),
-    h('div', { class: 'hud-stats' }, cashStat, popStat, moodStat, clockEl),
-    h('div', { class: 'hud-right' }, speedGroup, ovWrap, h('div', { class: 'btn-group' }, ledgerBtn, overviewBtn, improveBtn, feedBtn), h('div', { class: 'btn-group' }, saveBtn, menuBtn)),
-  );
+  // ── More: when the window is narrow or the interface large, the less used panel buttons fold into this menu ──
+  // tier 1 folds first, tier 2 next; Menu and the speed buttons never fold
+  const FOLD: { btn: HTMLButtonElement; tier: 1 | 2; label: string; key: string; run: () => void }[] = [
+    { btn: ledgerBtn, tier: 2, label: 'Ledger', key: 'F', run: () => ctx.toggleSheet('ledger') },
+    { btn: overviewBtn, tier: 2, label: 'Tower overview', key: 'T', run: () => ctx.toggleSheet('overview') },
+    { btn: improveBtn, tier: 1, label: 'Improvements', key: 'P', run: () => ctx.toggleSheet('improvements') },
+    { btn: feedBtn, tier: 1, label: 'Notification log', key: 'L', run: () => ctx.toggleSheet('feed') },
+    { btn: saveBtn, tier: 1, label: 'Save game', key: 'Ctrl+S', run: () => ctx.openSaves('save') },
+  ];
+  const moreBtn = h('button', { class: 'btn icon-btn has-badge hud-more-btn', type: 'button', 'aria-label': 'More', 'aria-haspopup': 'menu', 'aria-expanded': 'false', hidden: true }, icon('more'));
+  tip(moreBtn, 'More: the panels that do not fit on this bar', true);
+  const moreBadge = h('span', { class: 'badge', hidden: true, 'aria-hidden': 'true' });
+  moreBtn.appendChild(moreBadge);
+  const moreMenu = h('div', { class: 'popover hud-more-menu', role: 'menu', 'aria-label': 'More panels', hidden: true });
+  const moreItems = FOLD.map((f) => {
+    f.btn.dataset['fold'] = String(f.tier);
+    const text = h('span', { class: 'mi-title', text: f.label });
+    const item = h('button', { class: 'menu-item mi-row', type: 'button', role: 'menuitem', hidden: true }, icon(f.btn === ledgerBtn ? 'ledger' : f.btn === overviewBtn ? 'list' : f.btn === improveBtn ? 'improve' : f.btn === feedBtn ? 'bell' : 'save'), text, h('kbd', { text: f.key }));
+    // the tutorial points at this entry (and at More) while the bar button it stands for is folded away
+    if (f.btn.dataset['tut']) item.dataset['tutFor'] = f.btn.dataset['tut'];
+    item.addEventListener('click', (e) => {
+      closeMore();
+      // focus goes back to More first, so a panel or dialog opened from here returns focus to it when closed
+      if (e.detail === 0) moreBtn.focus({ preventScroll: true });
+      hideTip();
+      f.run();
+    });
+    moreMenu.appendChild(item);
+    return { ...f, item, text };
+  });
+  const closeMore = (): void => { moreMenu.hidden = true; setAttr(moreBtn, 'aria-expanded', 'false'); };
+  moreBtn.addEventListener('click', () => {
+    const open = moreMenu.hidden;
+    if (open) closeOv();
+    moreMenu.hidden = !open;
+    setAttr(moreBtn, 'aria-expanded', String(open));
+    if (open) moreMenu.querySelector<HTMLElement>('.menu-item:not([hidden])')?.focus();
+  });
+  moreMenu.addEventListener('keydown', (e) => {
+    const items = [...moreMenu.querySelectorAll<HTMLElement>('.menu-item:not([hidden])')];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+    else if (e.key === 'Tab') closeMore();
+  });
+  document.addEventListener('pointerdown', (e) => { if (!moreMenu.hidden && !moreMenu.contains(e.target as Node) && !moreBtn.contains(e.target as Node)) closeMore(); });
+  const moreWrap = h('div', { class: 'ov-wrap more-wrap' }, moreBtn, moreMenu);
+
+  const hudLeft = h('div', { class: 'hud-left' }, nameBox, charterBtn);
+  const hudStats = h('div', { class: 'hud-stats' }, cashStat, popStat, moodStat, clockEl);
+  const hudRight = h('div', { class: 'hud-right' }, speedGroup, ovWrap, h('div', { class: 'btn-group hud-panels' }, ledgerBtn, overviewBtn, improveBtn, feedBtn), h('div', { class: 'btn-group' }, saveBtn, moreWrap, menuBtn));
+  const bar = h('header', { class: 'hud', role: 'banner' }, hudLeft, hudStats, hudRight);
   const wrap = h('div', { class: 'hud-wrap' }, bar);
+
+  // ── fitting the bar to the window ──
+  // Ordered from roomiest to most compact; the first layout whose row(s) fit the window wins. Squeeze text
+  // first (charter name, overlay name, labels, clock), then fold panel buttons into More, then use two rows.
+  const SQUEEZE = ['nolabel', 'tight', 'ovicon', 'nosub', 'shortclock'];
+  const LAYOUTS: string[][] = [
+    [],
+    ['nolabel'],
+    ['nolabel', 'tight'],
+    ['nolabel', 'tight', 'ovicon'],
+    ['nolabel', 'tight', 'ovicon', 'nosub'],
+    SQUEEZE,
+    [...SQUEEZE, 'fold1'],
+    [...SQUEEZE, 'fold1', 'fold2'],
+    [...SQUEEZE, 'fold1', 'fold2', 'noname'],
+    ['nolabel', 'tight', 'wrap'],
+    ['nolabel', 'tight', 'ovicon', 'nosub', 'wrap'],
+    [...SQUEEZE, 'fold1', 'wrap'],
+    [...SQUEEZE, 'fold1', 'fold2', 'wrap'],
+    [...SQUEEZE, 'fold1', 'fold2', 'noname', 'wrap'],
+  ];
+  const ALL_FLAGS = [...new Set(LAYOUTS.flat())];
+  let layout: string[] = [];
+  let fitKey = '';
+  function applyLayout(flags: string[]): void {
+    layout = flags;
+    for (const f of ALL_FLAGS) toggleClass(bar, `fit-${f}`, flags.includes(f));
+    shortClock = flags.includes('shortclock');
+    setText(clockText, clockLabel());
+    let folded = 0;
+    for (const m of moreItems) {
+      const gone = flags.includes(`fold${m.tier}`);
+      m.item.hidden = !gone;
+      if (gone) folded++;
+    }
+    moreBtn.hidden = folded === 0;
+    if (!folded) closeMore();
+    syncBadge();
+  }
+  const rowsOk = (): boolean => {
+    if (bar.scrollWidth > bar.clientWidth + 1) return false;
+    // two-row layout: name and controls share the first row, the stats take the second
+    if (layout.includes('wrap')) return Math.abs(hudRight.offsetTop - hudLeft.offsetTop) < 4 && hudStats.offsetTop > hudLeft.offsetTop;
+    return true;
+  };
+  function fit(): void {
+    if (!bar.isConnected || bar.offsetParent === null) return;
+    ctx.root.style.removeProperty('--hud-h');
+    for (const l of LAYOUTS) {
+      applyLayout(l);
+      if (rowsOk()) break;
+    }
+    // palette, rail and sheets sit under the HUD: tell them how tall it is when it takes two rows
+    if (layout.includes('wrap')) ctx.root.style.setProperty('--hud-h', `${bar.offsetHeight}px`);
+    else ctx.root.style.removeProperty('--hud-h');
+    fitKey = `${window.innerWidth}x${window.innerHeight}@${document.documentElement.style.fontSize}`;
+  }
+  /** Refit once the current event is done (the UI applies the new Interface size and shows the HUD in its own
+   *  listener, after this one), so the bar never paints a frame overflowing the window. */
+  const fitSoon = (): void => {
+    needFit = true;
+    queueMicrotask(() => { if (needFit) { needFit = false; fit(); } });
+  };
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => fitSoon()).observe(wrap);
+  window.addEventListener('resize', fitSoon);
+  app.on('viewChanged', (e) => { if (e.keys.includes('settings') || e.keys.includes('screen')) fitSoon(); });
+
+  let unreadCount = 0;
+  function syncBadge(): void {
+    const feedFolded = layout.includes('fold1');
+    const show = feedFolded && unreadCount > 0;
+    moreBadge.hidden = !show;
+    setText(moreBadge, unreadCount > 9 ? '9+' : String(unreadCount));
+    const feedItem = moreItems.find((m) => m.btn === feedBtn)!;
+    setText(feedItem.text, unreadCount > 0 ? `Notification log (${unreadCount} new)` : 'Notification log');
+    setAttr(moreBtn, 'aria-label', show ? `More, ${unreadCount} new notifications` : 'More');
+  }
 
   // ── state ──
   let shownCash = NaN;
@@ -197,21 +342,28 @@ export function createHud(ctx: UICtx): Panel & { setUnread(n: number): void; clo
     setAttr(moodStat, 'aria-label', `Average mood ${Math.round(sum.avgMood)}, ${band}`);
     setAttr(popStat, 'aria-label', `Population ${num(sum.population)}`);
     const c = sum.clock;
-    setText(clockText, c.label);
+    setText(clockText, clockLabel());
     setText(clockSub, PERIOD_LABEL[c.period] ?? '');
     if (clockIcon.dataset['p'] !== c.period) {
       clockIcon.dataset['p'] = c.period;
       clockIcon.replaceChildren(icon(PERIOD_ICON[c.period]));
     }
-    // speed
+    // speed (after game over time has stopped for good: say so, and the speed buttons do nothing)
     const view = app.view;
+    const over = !!app.sim.state.gameOver;
     const paused = view.paused;
-    pausedTag.hidden = !paused;
+    pausedTag.hidden = !paused && !over;
+    setText(pausedTag, over ? 'Game over' : 'Paused');
+    toggleClass(pausedTag, 'over', over);
+    toggleClass(clockEl, 'stopped', over);
     for (const [k, b] of Object.entries(speedBtns)) {
-      const on = k === 'pause' ? paused : !paused && String(view.speed) === k;
+      const on = !over && (k === 'pause' ? paused : !paused && String(view.speed) === k);
       setAttr(b, 'aria-pressed', String(on));
       toggleClass(b, 'on', on);
+      b.disabled = over;
     }
+    // a wider value (cash passing $1M, a longer clock) can push the bar past the window
+    if (rowsOk() === false || fitKey !== `${window.innerWidth}x${window.innerHeight}@${document.documentElement.style.fontSize}`) needFit = true;
     // overlay
     const ov = OVERLAYS.find((o) => o.id === view.overlay) ?? OVERLAYS[0]!;
     setText(ovLabel, ov.id ? ov.label : 'Overlay');
@@ -274,6 +426,12 @@ export function createHud(ctx: UICtx): Panel & { setUnread(n: number): void; clo
     toggleClass(cashStat, 'neg', targetCash < 0);
   }
 
+  function clockLabel(): string {
+    const label = app.sim.query.summary().clock.label;
+    // squeezed: "Mon 06:00" (the week is in the tooltip)
+    return shortClock ? label.replace(/^Week \d+ · /, '') : label;
+  }
+
   refreshSlow();
   refreshCharter();
 
@@ -283,19 +441,25 @@ export function createHud(ctx: UICtx): Panel & { setUnread(n: number): void; clo
       refreshCash(dt);
       if (slow(dt)) refreshSlow();
       if (charterTick(dt)) refreshCharter();
+      if (needFit) { needFit = false; fit(); }
     },
     reset() {
       shownCash = NaN; lastCash = NaN; deltaSum = 0; deltaTimer = 0; lastCashText = '';
       cashDelta.classList.remove('show');
+      closeMore(); closeOv();
       refreshSlow(); refreshCharter();
+      fitSoon();
     },
     setUnread(n) {
+      unreadCount = Math.max(0, n);
       badge.hidden = n <= 0;
       setText(badge, n > 9 ? '9+' : String(n));
       setAttr(feedBtn, 'aria-label', n > 0 ? `Notification log, ${n} new` : 'Notification log');
+      syncBadge();
     },
     closePopovers() {
-      if (!ovMenu.hidden) { closeOv(); ovBtn.focus(); return true; }
+      if (!ovMenu.hidden) { closeOv(); ovBtn.focus({ preventScroll: true }); hideTip(); return true; }
+      if (!moreMenu.hidden) { closeMore(); moreBtn.focus({ preventScroll: true }); hideTip(); return true; }
       if (editing) { editing = false; nameBox.replaceChildren(nameBtn); return true; }
       return false;
     },

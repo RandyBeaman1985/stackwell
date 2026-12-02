@@ -227,7 +227,7 @@ test('a build drag past the edge of the screen scrolls the view: a tall lift and
   await page.mouse.move(a.x, a.y);
   await page.mouse.down();
   await page.mouse.move(150, a.y, { steps: 10 });
-  await page.waitForTimeout(1200);
+  await page.waitForTimeout(1500); // the auto-scroll eases in over about a third of a second
   await page.mouse.up();
   const lobby = (await rooms(page)).filter((r) => r.kind === 'concourse');
   expect(lobby).toHaveLength(1);
@@ -242,7 +242,7 @@ test('a build drag past the edge of the screen scrolls the view: a tall lift and
   await page.mouse.move(p.x, p.y);
   await page.mouse.down();
   await page.mouse.move(p.x, 20, { steps: 10 });
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(2000); // the auto-scroll eases in over about a third of a second
   await page.mouse.up();
   const s = await shafts(page);
   expect(s).toHaveLength(1);

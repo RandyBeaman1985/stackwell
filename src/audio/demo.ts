@@ -76,7 +76,8 @@ for (const cue of ALL_CUES) {
   const b = document.createElement('button');
   b.textContent = cue;
   b.dataset.cue = cue;
-  b.addEventListener('click', () => engine.play(cue, { pan: (Math.random() - 0.5) * 0.4 }));
+  // force: audition every cue on demand (the game itself is governed by governor.ts)
+  b.addEventListener('click', () => engine.play(cue, { pan: (Math.random() - 0.5) * 0.4, force: true }));
   cues.append(b);
 }
 

@@ -440,10 +440,10 @@ export interface CarveRecord {
 
 /** Build-command undo entries. `slab` / `carve` record what a build changed besides the thing itself. */
 export type UndoEntry =
-  | { kind: 'placeRoom'; tick: number; roomId: number; cost: number; cmd: Command; slab?: number[] }
+  | { kind: 'placeRoom'; tick: number; roomId: number; cost: number; cmd: Command; slab?: number[]; /** further rooms the same build made (a lobby run over existing lobby) */ more?: number[] }
   | { kind: 'placeShaft'; tick: number; shaftId: number; cost: number; cmd: Command; slab?: number[]; carve?: CarveRecord | null }
-  | { kind: 'demolishRoom'; tick: number; room: Room; refund: number; cmd: Command }
-  | { kind: 'demolishShaft'; tick: number; shaft: Shaft; refund: number; cmd: Command }
+  | { kind: 'demolishRoom'; tick: number; room: Room; refund: number; cmd: Command; /** floor slab the demolish cleared away (nothing rested on it) */ slab?: number[] }
+  | { kind: 'demolishShaft'; tick: number; shaft: Shaft; refund: number; cmd: Command; slab?: number[] }
   | { kind: 'resizeShaft'; tick: number; shaftId: number; bottom: number; top: number; cost: number; cmd: Command; slab?: number[]; carve?: CarveRecord | null }
   | { kind: 'addCar'; tick: number; shaftId: number; cost: number; cmd: Command }
   | { kind: 'removeCar'; tick: number; shaftId: number; refund: number; cmd: Command };
@@ -780,6 +780,14 @@ export interface HitResult {
   shaftId: number;
 }
 
+export interface BareFloorInfo {
+  /** what rests on (or hangs from, or lands on) this bare floor, lower case; null when nothing does */
+  holds: string | null;
+  /** the floor of that thing */
+  floor: number;
+  text: string;
+}
+
 export interface Summary {
   name: string;
   clock: Clock;
@@ -939,6 +947,10 @@ export interface SimQueries {
   buildable(): BuildableInfo[];
   ghost(spec: GhostSpec): GhostResult[];
   hit(floor: number, x: number): HitResult;
+  /** a tile of bare floor (slab with no room or shaft on it): what it holds up and a sentence saying so; null otherwise */
+  bareFloor(floor: number, x: number): BareFloorInfo | null;
+  /** how much of a room's or shaft's floor would stay as bare floor if it were demolished (it holds something up) */
+  demolishKeeps(kind: 'room' | 'shaft', id: number): { tiles: number; above: boolean; below: boolean };
   reachable(roomId: number): boolean;
   room(roomId: number): Room | null;
   shaft(shaftId: number): Shaft | null;

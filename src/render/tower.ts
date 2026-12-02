@@ -1,11 +1,12 @@
 // Rooms, bare slabs, roof caps, night glow, outage darkness and problem badges.
 import { Container, Graphics, Rectangle, Sprite, Texture } from 'pixi.js';
 import { TICKS_PER_DAY } from '../sim/constants';
-import type { Room, RoomKind, Sim } from '../sim';
+import type { Family, Room, RoomKind, Sim } from '../sim';
 import { CONCOURSE_FLOORS, LOT_W, MAX_FLOOR, MIN_FLOOR, ROOM_DEFS } from '../sim';
 import type { Fx } from './fx';
 import { FLOOR_PX, SLAB_PX, TILE_PX, cellBottom, cellTop, hash01 } from './geom';
 import type { Rect } from './geom';
+import { FAMILY_COLOR, bandPx, makeFamilyGlyphs, mixInt, planAmount, roomInUse } from './legend';
 import { VARIANT_LETTERS, roomNightAmount, roomSpriteState } from './logic';
 import type { SpriteState } from './logic';
 import type { Textures } from './textures';
@@ -18,7 +19,8 @@ interface RoomView {
   box: Container;
   day: Sprite[];
   night: Sprite[];
-  key: string;
+  /** sprite state and variant the textures were picked for (STATE_CODE * 256 + variant), -1 = none yet */
+  key: number;
   glow: Sprite | null;
   bloom: Sprite | null;
   badge: Sprite | null;
@@ -28,6 +30,23 @@ interface RoomView {
   animUntil: number;
   seen: number;
   lastTex: Texture | null;
+  /** sprite states the room's art has (fixed per kind) */
+  states: readonly string[];
+  /** day tint and night alpha last written (pixi setters are not free even when the value is unchanged) */
+  tint: number;
+  nAmt: number;
+  nVis: boolean;
+  /** in the camera's view this frame (the art itself may be hidden at plan zoom) */
+  inView: boolean;
+  /** far-zoom plan tile, family glyph and the mid-zoom family strip (created on first need) */
+  plan: Sprite | null;
+  icon: Sprite | null;
+  band: Sprite | null;
+  /** what the plan pieces were last laid out for: zoom, plan amount, band px, in-use */
+  pZoom: number;
+  pAmt: number;
+  pBand: number;
+  pUse: number;
   x: number;
   y: number;
   w: number;
@@ -35,6 +54,7 @@ interface RoomView {
 }
 
 const CONCOURSE_SEG = 4;
+const STATE_CODE: Record<SpriteState, number> = { day: 0, night: 1, vacant: 2, dirty: 3, closed: 4 };
 const b2w = (a: number, b: number): number => b - a;
 
 export class TowerView {
@@ -46,6 +66,15 @@ export class TowerView {
   readonly bloomLayer = new Container();
   readonly markLayer = new Container();
   readonly badgeLayer = new Container();
+  /** far-zoom plan tiles (family colour, glyph) and mid-zoom family strips: above the room art and room life */
+  readonly planLayer = new Container();
+  private glyphs: Record<Family, Texture> | null = null;
+  /** world rects of everything built (rooms and shafts), for weather that must not fall inside the building */
+  readonly interiorMask = new Graphics();
+  /** dark backing under the plan tiles (the gaps between tiles read as walls, not as sky) */
+  private planBack = new Graphics();
+  /** far-zoom plan look of bare floor (hatched empty storey shells), drawn with the structure */
+  private bareG = new Graphics();
   private slabG = new Graphics();
   private foundG = new Graphics();
   private markG = new Graphics();
@@ -63,8 +92,11 @@ export class TowerView {
   private darkG = new Graphics();
   private rooms = new Map<number, RoomView>();
   private crops = new Map<string, Texture>();
-  private structSig = '';
+  private structSig = NaN;
+  private structSlab = NaN;
+  private structN = -1;
   private darkSig = '';
+  private darkNum = NaN;
   private frameNo = 0;
   private reach = new Map<number, boolean>();
   private reachCursor = 0;
@@ -79,6 +111,11 @@ export class TowerView {
     this.slabLayer.addChild(this.foundG, this.slabG);
     this.darkLayer.addChild(this.darkG);
     this.markLayer.addChild(this.markG, this.roofDyn);
+    this.planLayer.addChild(this.planBack, this.bareG);
+    this.planBack.visible = false;
+    this.bareG.visible = false;
+    // the same rects as the interior mask, drawn
+    this.planBack.context = this.interiorMask.context;
   }
 
   /** Forget everything (sim replaced): no stale references, and the next sync does not animate. */
@@ -88,8 +125,11 @@ export class TowerView {
     for (const t of this.crops.values()) t.destroy(false);
     this.crops.clear();
     this.reach.clear();
-    this.structSig = '';
+    this.structSig = NaN;
+    this.structSlab = NaN;
+    this.structN = -1;
     this.darkSig = '';
+    this.darkNum = NaN;
     this.firstSync = true;
     this.problemOf.clear();
     this.cover0.fill(0);
@@ -102,6 +142,75 @@ export class TowerView {
     rv.glow?.destroy();
     rv.bloom?.destroy();
     rv.badge?.destroy();
+    rv.plan?.destroy();
+    rv.icon?.destroy();
+    rv.band?.destroy();
+  }
+
+  /**
+   * Plan tile, family glyph and family strip for one room. Far out (planAmount > 0) a room is a flat tile in its
+   * family colour, dark and muted when vacant, with the family glyph when it is big enough on screen; at middle
+   * zooms a thin strip in the family colour runs along the room's ceiling. Setters run only when an input changed.
+   */
+  private layoutPlan(rv: RoomView, r: Room, zoom: number, pA: number, bPx: number, inUse: boolean): void {
+    const use = inUse ? 1 : 0;
+    if (rv.pZoom === zoom && rv.pAmt === pA && rv.pBand === bPx && rv.pUse === use) return;
+    rv.pZoom = zoom; rv.pAmt = pA; rv.pBand = bPx; rv.pUse = use;
+    const fam = ROOM_DEFS[r.kind].family;
+    const col = FAMILY_COLOR[fam];
+    if (pA > 0.005) {
+      if (!rv.plan) {
+        rv.plan = new Sprite(Texture.WHITE);
+        this.planLayer.addChild(rv.plan);
+      }
+      // a screen pixel and a half of gap all round, so neighbouring tiles of one family stay separate
+      const gap = Math.min(rv.w * 0.2, 0.75 / zoom);
+      rv.plan.visible = true;
+      rv.plan.position.set(rv.x + gap, rv.y + gap);
+      rv.plan.width = rv.w - gap * 2;
+      rv.plan.height = rv.h - gap * 2;
+      rv.plan.tint = inUse ? col : mixInt(col, 0x1f2430, 0.7);
+      rv.plan.alpha = pA;
+      const sw = rv.w * zoom;
+      const sh = rv.h * zoom;
+      const size = Math.min(18, sh * 0.72, sw * 0.8);
+      if (size >= 7) {
+        this.glyphs ??= makeFamilyGlyphs();
+        if (!rv.icon) {
+          rv.icon = new Sprite(this.glyphs[fam]);
+          rv.icon.anchor.set(0.5);
+          this.planLayer.addChild(rv.icon);
+        }
+        rv.icon.visible = true;
+        rv.icon.position.set(rv.x + rv.w / 2, rv.y + rv.h / 2);
+        rv.icon.scale.set(size / zoom / 64);
+        rv.icon.tint = inUse ? 0x1b1722 : mixInt(col, 0xffffff, 0.15);
+        rv.icon.alpha = pA * (inUse ? 0.85 : 0.75);
+      } else if (rv.icon) rv.icon.visible = false;
+    } else {
+      if (rv.plan) rv.plan.visible = false;
+      if (rv.icon) rv.icon.visible = false;
+    }
+    if (bPx > 0 && pA < 0.995) {
+      if (!rv.band) {
+        rv.band = new Sprite(Texture.WHITE);
+        this.planLayer.addChild(rv.band);
+      }
+      const bh = bPx / zoom;
+      rv.band.visible = true;
+      rv.band.position.set(rv.x + 6, rv.y + 2);
+      rv.band.width = rv.w - 12;
+      rv.band.height = bh;
+      rv.band.tint = col;
+      rv.band.alpha = (1 - pA) * (inUse ? 0.95 : 0.4) * Math.min(1, bPx / 2);
+    } else if (rv.band) rv.band.visible = false;
+  }
+
+  private hidePlan(rv: RoomView): void {
+    if (rv.plan) rv.plan.visible = false;
+    if (rv.icon) rv.icon.visible = false;
+    if (rv.band) rv.band.visible = false;
+    rv.pZoom = -1;
   }
 
   private crop(tex: Texture, wTiles: number): Texture {
@@ -134,8 +243,10 @@ export class TowerView {
     box.pivot.set(0, h);
     this.roomLayer.addChild(box);
     const rv: RoomView = {
-      id: r.id, room: r, box, day: [], night: [], key: '', glow: null, bloom: null, badge: null, badgeKind: null,
+      id: r.id, room: r, box, day: [], night: [], key: -1, glow: null, bloom: null, badge: null, badgeKind: null,
       nightJ: hash01(r.id, 7), born: now, animUntil: animate ? now + 520 : 0, seen: this.frameNo, lastTex: null,
+      states: this.tex.hasState(r.kind), tint: -1, nAmt: -1, nVis: false,
+      inView: false, plan: null, icon: null, band: null, pZoom: -1, pAmt: -1, pBand: -1, pUse: -1,
       x: r.x * TILE_PX, y: cellTop(r.floor + (ROOM_DEFS[r.kind].h || r.h) - 1), w, h,
     };
     // concourse is tiled from 4-tile pieces
@@ -160,13 +271,22 @@ export class TowerView {
   /**
    * Sync with sim state. `vis` is the visible world rect; `night` the global night amount.
    */
-  sync(sim: Sim, now: number, vis: Rect, night: number, reduced: boolean): void {
+  sync(sim: Sim, now: number, vis: Rect, night: number, reduced: boolean, zoom = 0.5): void {
     this.frameNo++;
     const s = sim.state;
     const tick = s.tick;
     const hour = (tick % 5760) / 240;
     const quiet = s.policies.quietHours;
     const margin = 64;
+    const pA = planAmount(zoom);
+    const bPx = bandPx(zoom);
+    // fully in plan view the room art is not drawn at all
+    const artOn = pA < 0.995;
+    this.planBack.visible = pA > 0.005;
+    this.planBack.alpha = pA;
+    this.planBack.tint = 0x151923;
+    this.bareG.visible = pA > 0.005;
+    this.bareG.alpha = pA;
     // gather incidents by room / outage floors
     this.problemOf.clear();
     this.darkFloors.clear();
@@ -192,16 +312,18 @@ export class TowerView {
       rv.room = r;
       rv.seen = this.frameNo;
       const inView = rv.x + rv.w > vis.x0 - margin && rv.x < vis.x1 + margin && rv.y + rv.h > vis.y0 - margin && rv.y < vis.y1 + margin;
-      rv.box.visible = inView;
-      if (rv.glow) rv.glow.visible = inView && rv.glow.alpha > 0.01;
-      if (rv.bloom) rv.bloom.visible = inView && rv.bloom.alpha > 0.01;
-      if (!inView) { if (rv.badge) rv.badge.visible = false; continue; }
+      rv.inView = inView;
+      rv.box.visible = inView && artOn;
+      if (rv.glow) rv.glow.visible = inView && artOn && rv.glow.alpha > 0.01;
+      if (rv.bloom) rv.bloom.visible = inView && artOn && rv.bloom.alpha > 0.01;
+      if (!inView) { if (rv.badge) rv.badge.visible = false; if (rv.pZoom >= 0) this.hidePlan(rv); continue; }
+      this.layoutPlan(rv, r, zoom, pA, bPx, roomInUse(r, tick));
       visible++;
-      const states = this.tex.hasState(r.kind);
+      const states = rv.states;
       const st = roomSpriteState(r, tick, hour, states, quiet);
       const nAmt = roomNightAmount(r.id, night);
       const dark = this.darkFloors.has(r.floor);
-      const key = `${st}|${r.variant}`;
+      const key = STATE_CODE[st] * 256 + (r.variant & 255);
       if (key !== rv.key) {
         rv.key = key;
         const segs = rv.day.length;
@@ -215,13 +337,19 @@ export class TowerView {
         }
       }
       const wantNight = st === 'day' && states.includes('night');
-      const dim = st === 'day' ? 1 : 1 - 0.3 * night;
-      const tint = dim >= 1 ? 0xffffff : (Math.round(255 * dim) << 16) | (Math.round(255 * dim) << 8) | Math.round(255 * Math.min(1, dim + 0.04));
-      for (let k = 0; k < rv.day.length; k++) {
-        rv.day[k]!.tint = tint;
-        const nspr = rv.night[k]!;
-        nspr.visible = wantNight && nAmt > 0.01;
-        nspr.alpha = nAmt;
+      // rooms without night art (vacant, closed, dirty) have their lights off: dim and cool them at night, vacant
+      // most, so after dark "lit" reads as "in use" at a glance
+      const dim = st === 'day' ? 1 : 1 - (st === 'vacant' ? 0.46 : 0.32) * night;
+      const tint = dim >= 1 ? 0xffffff : (Math.round(255 * dim) << 16) | (Math.round(255 * dim * 1.01) << 8) | Math.round(255 * Math.min(1, dim + 0.09 * night));
+      const nVis = wantNight && nAmt > 0.01;
+      if (tint !== rv.tint || nAmt !== rv.nAmt || nVis !== rv.nVis) {
+        rv.tint = tint; rv.nAmt = nAmt; rv.nVis = nVis;
+        for (let k = 0; k < rv.day.length; k++) {
+          rv.day[k]!.tint = tint;
+          const nspr = rv.night[k]!;
+          nspr.visible = nVis;
+          nspr.alpha = nAmt;
+        }
       }
       // construction pop-in
       if (rv.animUntil > now) {
@@ -253,12 +381,12 @@ export class TowerView {
           this.bloomLayer.addChild(rv.bloom);
         }
         const lit = nAmt * (dark ? 0 : 1);
-        rv.glow.visible = true;
+        rv.glow.visible = artOn;
         rv.glow.position.set(rv.x + rv.w / 2, rv.y + rv.h / 2);
         rv.glow.width = rv.w + 200;
         rv.glow.height = rv.h + 170;
         rv.glow.alpha = 0.3 * lit;
-        rv.bloom.visible = lit > 0.02;
+        rv.bloom.visible = artOn && lit > 0.02;
         rv.bloom.position.set(rv.x + rv.w / 2, rv.y + rv.h * 0.46);
         rv.bloom.width = rv.w * 1.02;
         rv.bloom.height = rv.h * 0.9;
@@ -270,8 +398,8 @@ export class TowerView {
       void doBadges;
     }
     this.visibleCount = visible;
-    // removed rooms
-    for (const [id, rv] of this.rooms) {
+    // removed rooms (walked only when some view was not seen: a Map entry walk allocates per entry)
+    if (this.rooms.size !== rooms.length) for (const [id, rv] of this.rooms) {
       if (rv.seen !== this.frameNo) {
         if (!this.firstSync && rv.lastTex && !reduced) {
           this.fx.crumble(rv.day[0]!.texture, rv.x, cellBottom(rv.room.floor), rv.w, rv.h);
@@ -289,27 +417,41 @@ export class TowerView {
 
   // ───────── bare slab and roofs ─────────
 
+  /**
+   * Has anything the static structure drawing depends on changed? A cheap numeric checksum (no strings or
+   * iterators: it runs every frame) of counts, positions, tiers, lift upgrades and the slab, so replacing a room
+   * with another of equal count still redraws.
+   */
+  private structureChanged(s: Sim['state'], topFloor: number, crane: boolean): boolean {
+    const rooms = s.rooms;
+    const shafts = s.shafts;
+    let acc = (rooms.length * 7919 + shafts.length * 104729 + topFloor) | 0;
+    for (let i = 0; i < rooms.length; i++) { const r = rooms[i]!; acc = (acc * 31 + r.id * 7 + r.x + r.floor * 131 + r.w + (r.tier ?? 0) * 977) | 0; }
+    for (let i = 0; i < shafts.length; i++) { const sh = shafts[i]!; acc = (acc * 31 + sh.id * 13 + sh.bottom * 5 + sh.top * 3 + sh.x + (sh.drive ?? 0) * 211 + (sh.cabin ?? 0) * 419) | 0; }
+    let slabSum = 0;
+    for (let f = 0; f < s.slab.length; f++) { const row = s.slab[f]!; for (let x = 0; x < row.length; x += 7) slabSum = (slabSum + (row[x] ?? 0) * (x + f)) | 0; }
+    const counts = (rooms.length * 4096 + shafts.length) * 2 + (crane ? 1 : 0);
+    if (acc === this.structSig && slabSum === this.structSlab && counts === this.structN) return false;
+    this.structSig = acc;
+    this.structSlab = slabSum;
+    this.structN = counts;
+    return true;
+  }
+
   private updateStructure(sim: Sim): void {
     const s = sim.state;
     const tick = s.tick;
     // the highest roof and whether something was built up there recently (a crane stays while it is "under construction")
+    const rooms = s.rooms;
     let topFloor = -99;
-    for (const r of s.rooms) topFloor = Math.max(topFloor, r.floor + (ROOM_DEFS[r.kind].h || r.h) - 1);
+    for (let i = 0; i < rooms.length; i++) { const r = rooms[i]!; const t = r.floor + (ROOM_DEFS[r.kind].h || r.h) - 1; if (t > topFloor) topFloor = t; }
     let topBuilt = -1e9;
-    for (const r of s.rooms) if (r.floor + (ROOM_DEFS[r.kind].h || r.h) - 1 === topFloor) topBuilt = Math.max(topBuilt, r.builtTick);
+    for (let i = 0; i < rooms.length; i++) { const r = rooms[i]!; if (r.floor + (ROOM_DEFS[r.kind].h || r.h) - 1 === topFloor && r.builtTick > topBuilt) topBuilt = r.builtTick; }
     const crane = topFloor >= 3 && tick - topBuilt >= 0 && tick - topBuilt < TICKS_PER_DAY * 1.5;
-    let sig = `${s.rooms.length}:${s.shafts.length}:${crane ? 1 : 0}`;
-    // cheap checksum of positions so replacing a room with another of equal count redraws
-    let acc = 0;
-    for (const r of s.rooms) acc = (acc * 31 + r.id * 7 + r.x + r.floor * 131 + r.w + (r.tier ?? 0) * 977) | 0;
-    for (const sh of s.shafts) acc = (acc * 31 + sh.id * 13 + sh.bottom * 5 + sh.top * 3 + sh.x + (sh.drive ?? 0) * 211 + (sh.cabin ?? 0) * 419) | 0;
-    let slabSum = 0;
-    for (let f = 0; f < s.slab.length; f++) { const row = s.slab[f]!; for (let x = 0; x < row.length; x += 7) slabSum = (slabSum + (row[x] ?? 0) * (x + f)) | 0; }
-    sig += `:${acc}:${slabSum}`;
-    if (sig === this.structSig) return;
-    this.structSig = sig;
+    if (!this.structureChanged(s, topFloor, crane)) return;
     const g = this.slabG;
     g.clear();
+    this.bareG.clear();
     this.foundG.clear();
     this.markG.clear();
     this.beacon = null;
@@ -332,15 +474,18 @@ export class TowerView {
     for (let x = 0; x < LOT_W; x++) { const v = struct(0, x) ? 1 : 0; if (this.cover0[x] !== v) { this.cover0[x] = v; changed = true; } }
     if (changed) this.coverVersion++;
     let topRun: { a: number; b: number } | null = null;
+    const bareRuns: number[] = [];
     for (let f = MIN_FLOOR; f <= MAX_FLOOR; f++) {
-      // bare slab runs: slab without any room or shaft over it
-      if (f !== 0) {
+      // bare floor: slab without any room or shaft on it (street level too: a lobby taken out from under offices)
+      {
         let x = 0;
         while (x < LOT_W) {
           if ((s.slab[f - MIN_FLOOR]?.[x] ?? 0) > 0 && !(cover[f - MIN_FLOOR]?.[x] ?? 0)) {
             const a = x;
             while (x < LOT_W && (s.slab[f - MIN_FLOOR]?.[x] ?? 0) > 0 && !(cover[f - MIN_FLOOR]?.[x] ?? 0)) x++;
             this.bareSlab(g, f, a, x);
+            this.barePlan(this.bareG, f, a, x);
+            bareRuns.push(f, a, x);
           } else x++;
         }
       }
@@ -358,6 +503,23 @@ export class TowerView {
       }
     }
     this.foundation(cover, struct);
+    // interior mask: one rect per run of rooms/shafts on each floor
+    const im = this.interiorMask;
+    im.clear();
+    for (let f = MIN_FLOOR; f <= MAX_FLOOR; f++) {
+      const row = cover[f - MIN_FLOOR];
+      if (!row) continue;
+      let x = 0;
+      while (x < LOT_W) {
+        if (!row[x]) { x++; continue; }
+        const a = x;
+        while (x < LOT_W && row[x]) x++;
+        im.rect(a * TILE_PX, cellTop(f), (x - a) * TILE_PX, FLOOR_PX);
+      }
+    }
+    // bare floor is an empty storey under a floor: inside the building too (no rain in it; dark backing at plan zoom)
+    for (let i = 0; i < bareRuns.length; i += 3) im.rect(bareRuns[i + 1]! * TILE_PX, cellTop(bareRuns[i]!), (bareRuns[i + 2]! - bareRuns[i + 1]!) * TILE_PX, FLOOR_PX);
+    im.fill(0xffffff);
     this.facadeShadows(struct);
     this.tierMarks(sim);
     if (topRun) this.topRoof(g, topFloor, topRun.a, topRun.b, crane);
@@ -633,22 +795,66 @@ export class TowerView {
     }
   }
 
+  /**
+   * Bare floor up close: an empty storey shell. A bare concrete back wall (so it never reads as sky), structural
+   * columns every four tiles with scaffold bracing between them, the ceiling beam and a slab with a hazard-striped edge.
+   * Nothing in it is lit or furnished, so it never reads as a vacant room either.
+   */
   private bareSlab(g: Graphics, f: number, a: number, b: number): void {
     const x0 = a * TILE_PX;
     const w = (b - a) * TILE_PX;
     const bottom = cellBottom(f);
     const top = cellTop(f);
-    // faint back wall of an unfinished floor so it reads as a structure, not a gap
-    g.rect(x0, top + 10, w, FLOOR_PX - 10 - SLAB_PX).fill({ color: 0x6d7683, alpha: 0.1 });
-    for (let t = a; t <= b; t += 4) {
-      const px = Math.min(t * TILE_PX, x0 + w - 6);
-      g.rect(px - 3, top + 8, 6, FLOOR_PX - 8 - SLAB_PX).fill({ color: 0x80766d, alpha: 0.75 });
+    const wallTop = top + 12;
+    const wallBot = bottom - SLAB_PX;
+    // bare concrete back wall (opaque: the city behind must not show through, or the storey reads as sky), with
+    // formwork seams, tie holes and a shadow along the floor
+    g.rect(x0, top, w, wallBot - top).fill(0x5e6570);
+    for (let k = 1; k < 3; k++) g.rect(x0, wallTop + ((wallBot - wallTop) * k) / 3, w, 2).fill({ color: 0x454b55, alpha: 0.8 });
+    for (let t = a; t < b; t++) {
+      for (let k = 0; k < 3; k++) g.circle(t * TILE_PX + 32, wallTop + ((wallBot - wallTop) * (k + 0.5)) / 3, 2.2).fill({ color: 0x3a3f47, alpha: 0.8 });
+    }
+    g.rect(x0, wallBot - 26, w, 26).fill({ color: 0x3a3f47, alpha: 0.35 });
+    // scaffold: cross bracing between the columns
+    const cols: number[] = [];
+    for (let t = a; t < b; t += 4) cols.push(t * TILE_PX);
+    cols.push(x0 + w);
+    for (let i = 0; i + 1 < cols.length; i++) {
+      const l = cols[i]! + 6, r = cols[i + 1]! - 6;
+      if (r - l < 20) continue;
+      g.moveTo(l, wallTop + 8).lineTo(r, wallBot - 6).moveTo(l, wallBot - 6).lineTo(r, wallTop + 8)
+        .stroke({ width: 3, color: 0xc7a46a, alpha: 0.55 });
+      g.rect(l, (wallTop + wallBot) / 2 - 2, r - l, 4).fill({ color: 0xc7a46a, alpha: 0.45 });
+    }
+    // columns
+    for (const c of cols) {
+      const px = Math.min(Math.max(c, x0 + 3), x0 + w - 3);
+      g.rect(px - 4, top + 8, 8, FLOOR_PX - 8 - SLAB_PX).fill({ color: 0x8b8178, alpha: 0.9 });
     }
     // hazard stripes on the slab edge
     g.rect(x0, bottom - SLAB_PX, w, SLAB_PX).fill(0x3d3431);
     for (let px = x0; px < x0 + w; px += 40) g.rect(px, bottom - SLAB_PX + 2, 20, 4).fill({ color: 0xe8a33d, alpha: 0.85 });
     g.rect(x0, bottom - SLAB_PX, w, 2).fill(0x57493f);
+    // ceiling beam
     g.rect(x0, top + 6, w, 6).fill({ color: 0x57493f, alpha: 0.9 });
+  }
+
+  /**
+   * Bare floor at far zoom (plan view): a dark storey with light diagonal hatching and an outline, unlike a room tile
+   * (solid family colour, muted when vacant, with a glyph) and unlike open sky (nothing).
+   */
+  private barePlan(g: Graphics, f: number, a: number, b: number): void {
+    const x0 = a * TILE_PX;
+    const w = (b - a) * TILE_PX;
+    const top = cellTop(f);
+    const bottom = cellBottom(f);
+    const inset = 10;
+    g.rect(x0 + inset, top + inset, w - inset * 2, FLOOR_PX - inset * 2).fill(0x1c212c);
+    for (let t = a; t < b; t++) {
+      const px = t * TILE_PX;
+      g.poly([px + 2, bottom - inset, px + 24, bottom - inset, px + TILE_PX - 2, top + inset, px + TILE_PX - 24, top + inset]).fill({ color: 0x98a2b3, alpha: 0.75 });
+    }
+    g.rect(x0 + inset, top + inset, w - inset * 2, FLOOR_PX - inset * 2).stroke({ width: 12, color: 0xaab3c2, alpha: 0.9 });
   }
 
   private roofCap(g: Graphics, f: number, a: number, b: number, props = true): void {
@@ -688,6 +894,12 @@ export class TowerView {
 
   private updateDark(sim: Sim): void {
     const s = sim.state;
+    // cheap numeric signature first: the sorted string below is built only when something changed
+    let fs = this.darkFloors.size * 7;
+    for (const f of this.darkFloors) fs = (fs * 31 + f + 17) | 0;
+    const num = (fs * 131 + s.rooms.length * 7919 + s.shafts.length) | 0;
+    if (num === this.darkNum) return;
+    this.darkNum = num;
     const floors = [...this.darkFloors].sort((a, b) => a - b);
     const sig = floors.join(',') + `|${s.rooms.length}|${s.shafts.length}`;
     if (sig === this.darkSig) return;
@@ -732,7 +944,7 @@ export class TowerView {
         const r = arr[this.reachCursor];
         if (!r) break;
         const rv = this.rooms.get(r.id);
-        if (!rv || !rv.box.visible) continue;
+        if (!rv || !rv.inView) continue;
         const def = ROOM_DEFS[r.kind];
         if (r.kind === 'concourse' || !(def.rentable || def.commercial || def.hotel || def.capacity > 0)) { this.reach.set(r.id, true); continue; }
         this.reach.set(r.id, sim.query.reachable(r.id));
@@ -742,7 +954,7 @@ export class TowerView {
     const zoomWorld = Math.max(1, (vis.x1 - vis.x0) / 1600); // world px per screen px (approx for 1600 wide)
     const size = Math.min(150, Math.max(44, 24 * zoomWorld));
     for (const rv of this.rooms.values()) {
-      if (!rv.box.visible) { if (rv.badge) rv.badge.visible = false; continue; }
+      if (!rv.inView) { if (rv.badge) rv.badge.visible = false; continue; }
       const p = this.problemFor(sim, rv.room, tick, zoomOk);
       if (!p || (p === 'noRoute' && size > 100)) { if (rv.badge) rv.badge.visible = false; continue; }
       if (!rv.badge) {
@@ -771,7 +983,10 @@ export class TowerView {
 
   destroy(): void {
     this.reset();
-    for (const c of [this.glowLayer, this.slabLayer, this.roomLayer, this.darkLayer, this.bloomLayer, this.markLayer, this.badgeLayer]) c.destroy({ children: true });
+    for (const c of [this.glowLayer, this.slabLayer, this.roomLayer, this.darkLayer, this.bloomLayer, this.markLayer, this.badgeLayer, this.planLayer]) c.destroy({ children: true });
+    this.interiorMask.destroy();
+    if (this.glyphs) for (const t of Object.values(this.glyphs)) t.destroy(true);
+    this.glyphs = null;
     this.shadowTex?.h.destroy(true);
     this.shadowTex?.v.destroy(true);
   }

@@ -36,7 +36,9 @@ const r1 = (v: number): number => Math.round(v * 10) / 10;
 
 export const GRADE_RANK: Record<LanternGrade, number> = { none: 0, bronze: 1, silver: 2, gold: 3 };
 
-export function gradeOf(score: number): LanternGrade {
+/** Grades the score as shown to the player (rounded), so "You scored 85. Gold needs 85." is always gold. */
+export function gradeOf(raw: number): LanternGrade {
+  const score = Math.round(raw);
   return score >= LANTERN_THRESHOLDS.gold ? 'gold' : score >= LANTERN_THRESHOLDS.silver ? 'silver' : score >= LANTERN_THRESHOLDS.bronze ? 'bronze' : 'none';
 }
 

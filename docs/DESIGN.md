@@ -87,6 +87,13 @@ started/ended, day/period changed, notification with severity.
 - Above ground, a floor's slab extent may not overhang the floor below. Below
   ground, a floor may not be wider than the floor above. Floor 0 must be concourse
   before anything goes above it.
+- Taking something away never leaves anything floating. Demolishing, undoing or
+  shrinking always works; wherever the thing removed holds something up (above ground
+  something stands on it, below ground a basement hangs from it, or a stairwell lands
+  on it), its slab stays behind as **bare floor**: an empty storey shell that carries
+  what is above and can be built into again (without paying for the slab twice). The
+  rest of its slab goes with it, and bare floor clears away by itself as soon as
+  nothing rests on it any more. Bare floor itself is never demolished by hand.
 - A room is **reachable** if a route exists from the street entrance (floor 0) to its
   door. Unreachable rooms get no tenants/customers and show a warning badge.
 
@@ -123,8 +130,8 @@ started/ended, day/period changed, notification with severity.
 | tram | Tram stop | 24 | 500k | 4 | Basement. Brings visitors without street traffic. |
 | beacon | The Beacon | 20 (2 floors) | 1,000k | 5 | Observatory, floor ≥ 50. Lighting it earns the final charter. |
 
-Start money by difficulty: Relaxed 1,200k / Standard 800k / Tight 500k *(tune)*.
-Demolish refunds a fraction. Running costs: lifts and staffed rooms have weekly upkeep.
+Start money by difficulty: Relaxed 1,200k / Standard 800k / Tight 700k *(tune)*.
+Demolish refunds 40% of what the room or shaft cost. Running costs: lifts and staffed rooms have weekly upkeep.
 
 ## 4. People, mood, tenancy
 

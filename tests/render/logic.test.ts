@@ -105,8 +105,11 @@ describe('drag runs', () => {
     expect(r[r.length - 1]! + 6).toBeLessThanOrEqual(LOT_W);
     expect(runXs(3, -50, 6).every((x) => x >= 0)).toBe(true);
   });
-  it('concourse stretch: click is 4 wide, drag is exact', () => {
-    expect(stretchSpan(30, 30, false)).toEqual({ x: 28, w: 4 });
+  it('concourse stretch: click is 4 wide from the pressed tile, drag is exact', () => {
+    // the click preview starts on the pressed tile, so a drag from that tile keeps the same left edge
+    expect(stretchSpan(30, 30, false)).toEqual({ x: 30, w: 4 });
+    expect(stretchSpan(0, 0, false)).toEqual({ x: 0, w: 4 });
+    expect(stretchSpan(LOT_W - 1, LOT_W - 1, false)).toEqual({ x: LOT_W - 4, w: 4 }); // shifted in at the lot edge
     expect(stretchSpan(30, 40, true)).toEqual({ x: 30, w: 11 });
     expect(stretchSpan(40, 30, true)).toEqual({ x: 30, w: 11 });
     expect(stretchSpan(30, 30, true)).toEqual({ x: 30, w: 1 });

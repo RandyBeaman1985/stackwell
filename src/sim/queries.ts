@@ -2,12 +2,12 @@
 import { CHARTER_NAMES, FLOOR_COUNT, LOT_W, MAX_FLOOR, MIN_FLOOR, TICKS_PER_MINUTE, fi } from './constants';
 import { clockOf, formatTicks } from './clock';
 import { charterProgress } from './charters';
-import { validateResize, validateRoom, validateShaft, floorName } from './build';
+import { bareAfterRemoval, bareFloorInfo, validateResize, validateRoom, validateShaft, floorName } from './build';
 import type { Pending } from './build';
 import { fmt, priceOf, rentOf, weeklyUpkeep } from './economy';
 import { plantCoverage } from './incidents';
 import { currentMode } from './lifts';
-import { moodBand } from './mood';
+import { moodBand, moodHeat } from './mood';
 import { BUILDABLE_IDS, ROOM_DEFS, isRoomKind, isShaftKind, liftSpecOf, liftUpkeepMult } from './rooms';
 import { planRoute } from './routing';
 import { adviceList } from './advice';
@@ -138,6 +138,9 @@ export function makeQueries(getCtx: () => Ctx): SimQueries {
       return { roomId: o > 0 ? o : -1, shaftId: o < 0 ? -o : -1 };
     },
 
+    bareFloor: (floor, x) => bareFloorInfo(getCtx(), floor, x),
+    demolishKeeps: (kind, id) => bareAfterRemoval(getCtx(), kind, id),
+
     reachable(roomId: number): boolean {
       const ctx = getCtx();
       const r = ctx.w.roomById.get(roomId);
@@ -192,7 +195,7 @@ function overlay(ctx: Ctx, kind: OverlayKind): OverlayData {
         const c = n.get(r.id);
         if (!c) continue;
         const m = sum.get(r.id)! / c;
-        cell(r, Math.round(m), 1 - m / 100, `${moodBand(m)} (${Math.round(m)})`);
+        cell(r, Math.round(m), moodHeat(m), `${moodBand(m)} (${Math.round(m)})`);
       }
       break;
     }

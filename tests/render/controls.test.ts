@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { Camera, intersectRect, isNotchLike, newWheelStream, towerFrame, wheelIntent, WHEEL_BURST_GAP_MS } from '../../src/render/camera';
 import type { WheelLike } from '../../src/render/camera';
 import { FLOOR_PX, TILE_PX, worldBounds } from '../../src/render/geom';
-import { CLICK_SLOP, edgePush, inGuide } from '../../src/render/input';
+import { CLICK_SLOP, SCROLL_RISE_S, easeSpeed, edgePush, inGuide, sortForDemolish } from '../../src/render/input';
 
 const ev = (deltaX: number, deltaY: number, extra: Partial<WheelLike> = {}): WheelLike => ({ deltaX, deltaY, deltaMode: 0, ...extra });
 
@@ -183,8 +183,43 @@ describe('input helpers', () => {
     expect(edgePush(990, 1000)).toBeGreaterThan(0);
   });
 
+  it('scroll speed eases in gently (no lurch at the edge) and stops quickly', () => {
+    const run = (v: number, target: number, ms: number): number => { for (let t = 0; t < ms; t += 16) v = easeSpeed(v, target, 0.016); return v; };
+    // first frame at the edge: a small fraction of full speed, not a jump to it
+    const first = easeSpeed(0, 900, 0.016);
+    expect(first).toBeGreaterThan(0);
+    expect(first).toBeLessThan(900 * 0.06);
+    // gentle run-up: about two thirds of full speed after one rise time, nearly all of it after three
+    expect(run(0, 900, SCROLL_RISE_S * 1000)).toBeGreaterThan(900 * 0.55);
+    expect(run(0, 900, SCROLL_RISE_S * 1000)).toBeLessThan(900 * 0.72);
+    expect(run(0, 900, 3 * SCROLL_RISE_S * 1000)).toBeGreaterThan(900 * 0.93);
+    // speed grows monotonically (no overshoot, no stutter)
+    let v = 0;
+    for (let i = 0; i < 60; i++) { const n = easeSpeed(v, -600, 0.016); expect(n).toBeLessThanOrEqual(v); expect(n).toBeGreaterThanOrEqual(-600); v = n; }
+    // leaving the edge: stopped within a quarter second
+    expect(run(900, 0, 250)).toBe(0);
+    // turning round goes through zero quickly rather than gliding on the wrong way
+    expect(run(900, -900, 150)).toBeLessThan(0);
+  });
+
   it('click slop forgives a shaky click, more for fingers', () => {
     expect(CLICK_SLOP.mouse).toBeGreaterThanOrEqual(5);
     expect(CLICK_SLOP.touch).toBeGreaterThan(CLICK_SLOP.mouse);
+  });
+});
+
+describe('demolish drag order', () => {
+  it('runs the top floor first above ground, the deepest first below ground, the street last', () => {
+    const items = [
+      { id: 'lobby', lo: 0, hi: 0 },
+      { id: 'f1', lo: 1, hi: 1 },
+      { id: 'b1', lo: -1, hi: -1 },
+      { id: 'f3', lo: 3, hi: 3 },
+      { id: 'lift', lo: -2, hi: 4 },
+      { id: 'b3', lo: -3, hi: -3 },
+      { id: 'f2', lo: 2, hi: 2 },
+      { id: 'f2b', lo: 2, hi: 2 },
+    ];
+    expect(sortForDemolish(items).map((i) => i.id)).toEqual(['lift', 'f3', 'f2', 'f2b', 'f1', 'b3', 'b1', 'lobby']);
   });
 });
